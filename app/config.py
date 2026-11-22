@@ -14,9 +14,10 @@ except ImportError:  # pragma: no cover
 
 ROOT = Path(__file__).resolve().parent.parent
 
-VALID_MARKETS = {"upbit", "binance", "kis_kr", "kis_us"}
-CRYPTO_MARKETS = {"upbit", "binance"}   # trade 24/7, fractional quantities
-USD_MARKETS = {"binance", "kis_us"}     # priced in USD (Binance: USDT, counted 1:1 as USD)
+VALID_MARKETS = {"upbit", "binance", "coinbase", "kis_kr", "kis_us", "etrade"}
+CRYPTO_MARKETS = {"upbit", "binance", "coinbase"}   # trade 24/7, fractional quantities
+USD_MARKETS = {"binance", "coinbase", "kis_us", "etrade"}  # priced in USD (Binance: USDT, counted 1:1 as USD)
+US_STOCK_MARKETS = {"kis_us", "etrade"}             # US stocks: NYSE hours and holidays, whole shares
 
 
 def is_crypto(market: str) -> bool:
@@ -25,6 +26,10 @@ def is_crypto(market: str) -> bool:
 
 def is_usd(market: str) -> bool:
     return market in USD_MARKETS
+
+
+def is_us_stock(market: str) -> bool:
+    return market in US_STOCK_MARKETS
 VALID_STRATEGIES = {"trend_rsi", "vol_breakout", "dip_buy", "auto"}
 
 
@@ -62,7 +67,8 @@ class RiskCfg:
     pyramid_r: float = 0.0            # add to a winner once up this many R and its stop is at break-even (0 = off)
     pyramid_pct: float = 50.0         # …adding this % of the original size (once per trade)
     weekend_crypto_mult: float = 0.5  # crypto risk multiplier from Sat 00:00 to Mon 09:00 KST
-    market_risk_mult: dict = field(default_factory=lambda: {"upbit": 1.0, "binance": 1.0, "kis_kr": 1.0, "kis_us": 1.0})
+    market_risk_mult: dict = field(default_factory=lambda: {"upbit": 1.0, "binance": 1.0, "coinbase": 1.0,
+                                                                        "kis_kr": 1.0, "kis_us": 1.0, "etrade": 1.0})
 
 
 # fields a phone can change, with allowed ranges
@@ -82,6 +88,8 @@ class RegimeCfg:
     ma: int = 50
     upbit: str = "KRW-BTC"
     binance: str = "BTCUSDT"
+    coinbase: str = "BTC-USD"
+    etrade: str = "SPY"            # US stocks via E*TRADE (daily history from Yahoo Finance)
     kis_kr: str = "069500"         # KODEX 200 ETF ≈ KOSPI 200
     kis_us: str = "SPY"
     kis_us_exchange: str = "AMEX"  # SPY trades on NYSE Arca → KIS code AMEX
@@ -105,6 +113,7 @@ class ExecutionCfg:
     us_retries: int = 2              # unfilled US limit order: re-price this many times…
     us_step_pct: float = 0.5         # …moving the limit this much further each time, then cancel the rest
     fast_stops: bool = True          # real-time stop checks (Upbit live feed; KIS positions every 10 s)
+    pdt_guard: bool = True           # US stocks: no new buys after 3 same-day round trips in 5 days (<$25k rule)
 
 
 @dataclass
@@ -223,6 +232,12 @@ class Secrets:
     upbit_secret: str = ""
     binance_key: str = ""
     binance_secret: str = ""
+    coinbase_key: str = ""
+    coinbase_secret: str = ""
+    etrade_key: str = ""
+    etrade_secret: str = ""
+    etrade_env: str = "sandbox"
+    etrade_account: str = ""
     kis_env: str = "demo"
     kis_app_key: str = ""
     kis_app_secret: str = ""
@@ -241,6 +256,9 @@ SECRET_ENV = {
     "dashboard_token": "DASHBOARD_TOKEN", "totp_secret": "TOTP_SECRET",
     "upbit_access": "UPBIT_ACCESS_KEY", "upbit_secret": "UPBIT_SECRET_KEY",
     "binance_key": "BINANCE_API_KEY", "binance_secret": "BINANCE_API_SECRET",
+    "coinbase_key": "COINBASE_API_KEY", "coinbase_secret": "COINBASE_API_SECRET",
+    "etrade_key": "ETRADE_CONSUMER_KEY", "etrade_secret": "ETRADE_CONSUMER_SECRET",
+    "etrade_env": "ETRADE_ENV", "etrade_account": "ETRADE_ACCOUNT_ID",
     "kis_env": "KIS_ENV", "kis_app_key": "KIS_APP_KEY", "kis_app_secret": "KIS_APP_SECRET",
     "kis_account_no": "KIS_ACCOUNT_NO", "kis_account_product": "KIS_ACCOUNT_PRODUCT",
     "anthropic_key": "ANTHROPIC_API_KEY", "telegram_token": "TELEGRAM_BOT_TOKEN",
@@ -262,7 +280,8 @@ class Config:
     live_capital_krw: float = 0      # small-live start: the bot only uses this much (0 = whole account)
     paper_twin: bool = True          # in live mode, run a paper copy of the same settings to compare
     risk: RiskCfg = field(default_factory=RiskCfg)
-    fees: dict = field(default_factory=lambda: {"upbit": 0.05, "binance": 0.10, "kis_kr": 0.10, "kis_us": 0.25})
+    fees: dict = field(default_factory=lambda: {"upbit": 0.05, "binance": 0.10, "coinbase": 1.20,
+                                                  "kis_kr": 0.10, "kis_us": 0.25, "etrade": 0.05})
     ai: AICfg = field(default_factory=AICfg)
     regime: RegimeCfg = field(default_factory=RegimeCfg)
     execution: ExecutionCfg = field(default_factory=ExecutionCfg)
@@ -316,6 +335,7 @@ def load_secrets() -> Secrets:
     e = lambda k: os.environ.get(k) or values.get(k, "")
     s = Secrets(**{name: e(env) for name, env in SECRET_ENV.items()})
     s.kis_env = s.kis_env or "demo"
+    s.etrade_env = s.etrade_env if s.etrade_env in ("sandbox", "live") else "sandbox"
     s.kis_account_product = s.kis_account_product or "01"
     return s
 
@@ -411,7 +431,7 @@ def validate(cfg: Config) -> None:
             raise ValueError(f"[[dca]] {d['symbol']}: every must be day/week/month and market valid")
     for g in cfg.grid:
         if not is_crypto(g.get("market", "upbit")):
-            raise ValueError("grid trading is for crypto (Upbit or Binance) only")
+            raise ValueError("grid trading is for crypto (Upbit, Binance or Coinbase) only")
         if not 0 < g["lower"] < g["upper"] or int(g["levels"]) < 2 or g["budget_krw"] <= 0:
             raise ValueError(f"[[grid]] {g.get('symbol')}: need 0 < lower < upper, levels ≥ 2, budget > 0")
     names = [v.get("name") for v in cfg.variants]
@@ -426,8 +446,8 @@ def validate(cfg: Config) -> None:
             raise ValueError(f"{s.symbol}: unknown market '{s.market}'")
         if s.strategy not in VALID_STRATEGIES:
             raise ValueError(f"{s.symbol}: unknown strategy '{s.strategy}'")
-        if s.market.startswith("kis") and s.interval != "day":
-            raise ValueError(f"{s.symbol}: KIS symbols support interval 'day' only")
+        if not is_crypto(s.market) and s.interval != "day":
+            raise ValueError(f"{s.symbol}: stock symbols support interval 'day' only")
         try:
             get_strategy(s.strategy, s.params)
         except TypeError as e:

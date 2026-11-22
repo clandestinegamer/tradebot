@@ -69,6 +69,12 @@ class Guardian:
             if p["market"] == "binance":
                 from .brokers.binance import BinanceClient
                 return (self.binance or BinanceClient()).price(p["symbol"])
+            if p["market"] == "coinbase":       # price only: Coinbase keys are locked to the bot server's IP
+                from .brokers.coinbase import CoinbaseClient
+                return CoinbaseClient().price(p["symbol"])
+            if p["market"] == "etrade":         # price only: E*TRADE needs the owner's daily login
+                from .brokers.yahoo import YahooClient
+                return YahooClient().price(p["symbol"])
             if self.kis is None:
                 return None
             if p["market"] == "kis_kr":

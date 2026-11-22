@@ -183,7 +183,7 @@ class Monitor:
         from .backtest import looks_tradeable, verdict, walk_forward
         e, lines = self.e, []
         e.store.event("monthly walk-forward re-test started")
-        for s in [x for x in self.cfg.symbols if x.enabled]:
+        for s in [x for x in self.cfg.symbols if x.enabled and not e.paused_reason(x)]:
             try:
                 df = e.history(s, self.cfg.monitor.retest_bars)
                 fx = e.data.fx(s)

@@ -4,7 +4,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
-from .config import RiskCfg
+from .config import RiskCfg, is_crypto
 
 
 @dataclass
@@ -18,8 +18,8 @@ class BuyPlan:
 
 
 def round_qty(qty: float, market: str) -> float:
-    if market in ("upbit", "binance"):
-        return math.floor(qty * 1e8) / 1e8  # crypto: 8 decimals (Binance trims to its step size when ordering)
+    if is_crypto(market):
+        return math.floor(qty * 1e8) / 1e8  # crypto: 8 decimals (exchanges trim to their step size when ordering)
     return float(math.floor(qty))           # stocks: whole shares
 
 

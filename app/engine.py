@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
 from .ai_review import AIReviewer
-from .config import Config, SymbolCfg, apply_overrides, is_crypto, is_usd
+from .config import Config, SymbolCfg, apply_overrides, is_crypto, is_us_stock, is_usd
 from .models import Position
 from .risk import RiskManager
 from .storage import Store, now_iso
@@ -16,7 +16,8 @@ from .strategies import get_strategy
 
 log = logging.getLogger("tradebot")
 SEOUL = ZoneInfo("Asia/Seoul")
-MKT = {"upbit": "Upbit", "binance": "Binance", "kis_kr": "KRX", "kis_us": "US"}
+MKT = {"upbit": "Upbit", "binance": "Binance", "coinbase": "Coinbase", "kis_kr": "KRX", "kis_us": "US",
+       "etrade": "E*TRADE"}
 
 
 def trailed_stop(pos: Position, price: float, risk, fee_rate: float) -> float:
@@ -172,17 +173,64 @@ class Engine:
             return self.data.upbit.candles(s.symbol, s.interval, bars + 1).iloc[:-1]
         if s.market == "binance":
             return self.data.binance.candles(s.symbol, s.interval, bars + 1).iloc[:-1]
+        if s.market == "coinbase":
+            return self.data.coinbase.candles(s.symbol, s.interval, bars + 1).iloc[:-1]
+        if s.market == "etrade":
+            df = self.data.yahoo.daily(s.symbol, bars + 1)
+            today = datetime.now(ZoneInfo("America/New_York")).strftime("%Y%m%d")
+            return df.iloc[:-1] if len(df) and str(df.index[-1]) == today else df.tail(bars)
         if s.market == "kis_kr":
             return self.data.kis.kr_daily(s.symbol, bars)
         return self.data.kis.us_daily(s.symbol, s.exchange, bars)
+
+    def paused_reason(self, s: SymbolCfg) -> str | None:
+        """Why a symbol can't be traded at all right now (missing keys / login) — not an error."""
+        if s.market.startswith("kis") and getattr(self.data, "kis", True) is None:
+            return "KIS keys not set"            # stock symbols wait until KIS keys are added to .env
+        if s.market == "etrade" and self.cfg.is_live and not getattr(self.ex, "_etrade_ready", lambda: True)():
+            return "E*TRADE login needed today"
+        return None
+
+    def day_trades(self, days: int = 5) -> int:
+        """US stock 'day trades' (bought and sold the same New York day) in the last `days` weekdays."""
+        ny = ZoneInfo("America/New_York")
+        from datetime import timedelta
+        d, back = datetime.now(ny).date(), 0
+        while back < days - 1:
+            d -= timedelta(days=1)
+            back += d.weekday() < 5
+        start = datetime.combine(d, datetime.min.time(), ny).astimezone(timezone.utc).isoformat()
+        sides: dict[tuple[str, str], set] = {}
+        for t in self.store.trades_since(start):
+            if is_us_stock(t["market"]):
+                day = datetime.fromisoformat(t["ts"]).astimezone(ny).date().isoformat()
+                sides.setdefault((t["key"], day), set()).add(t["side"])
+        return sum(1 for v in sides.values() if {"BUY", "SELL"} <= v)
+
+    def _etrade_reminder(self) -> None:
+        """Live mode: once per US trading day, remind the owner to log in to E*TRADE before the open."""
+        et = getattr(self.data, "etrade", None)
+        if not (self.cfg.is_live and et and et.configured and not et.connected):
+            return
+        if not any(s.market == "etrade" for s in self.cfg.symbols):
+            return
+        ny = datetime.now(ZoneInfo("America/New_York"))
+        if not (8 <= ny.hour < 16) or not self.data.calendar.is_trading_day("etrade", ny.date()):
+            return
+        if self.store.get("etrade_reminded") == ny.date().isoformat():
+            return
+        self.store.set("etrade_reminded", ny.date().isoformat())
+        self.store.event("E*TRADE login needed today — stock trading is paused until you log in", "warn")
+        self.notify("🔑 E*TRADE login needed today: open the app → Settings → E*TRADE → Log in. "
+                    "Stock trades are paused until then.")
 
     # ── main loop body ──
     def tick(self) -> None:
         ok = True
         with self.lock:
             for s in self.cfg.symbols:
-                if s.market.startswith("kis") and getattr(self.data, "kis", True) is None:
-                    continue  # stock symbols wait until KIS keys are added to .env
+                if self.paused_reason(s):
+                    continue
                 try:
                     self._process(s)
                 except Exception as e:
@@ -192,6 +240,10 @@ class Engine:
                     log.error(traceback.format_exc())
                     if self.cfg.alerts.errors:
                         self.notify(f"⚠️ {s.symbol}: {type(e).__name__}: {e}", key=f"err:{s.key}")
+            try:
+                self._etrade_reminder()
+            except Exception as e:
+                log.warning("E*TRADE reminder failed: %s", e)
             try:
                 self.longterm.tick()
             except Exception as e:
@@ -298,6 +350,8 @@ class Engine:
         block = self.data.entry_block(s)
         if block:
             return skip(f"skipped: {block}")
+        if is_us_stock(s.market) and self.cfg.execution.pdt_guard and self.day_trades() >= 3:
+            return skip("skipped: 3 day trades in 5 days already (US pattern-day-trader rule, under $25k)")
         ok, why = self.data.regime(s.market)
         if s.inverse and ok:
             return skip(f"inverse ETF only bought in a falling market: {why}")
@@ -535,7 +589,8 @@ class Engine:
         pos = self.swing_positions()
         if lt:
             lines.append("Long-term: " + ", ".join(f"{p.symbol} ({p.key.split(':')[0]})" for p in lt))
-        cautions = [d.reason for m in ("kis_us", "upbit", "binance") for d in self.signals.check(m)]
+        cautions = [d.reason for m in ("kis_us", "etrade", "upbit", "binance", "coinbase")
+                    if any(s.market == m for s in self.cfg.symbols) for d in self.signals.check(m)]
         if cautions:
             lines.append("Caution: " + "; ".join(dict.fromkeys(cautions)))
         if pos:
@@ -561,6 +616,14 @@ class Engine:
                 bal = bn.balances()
                 by_market["binance"] = {p.symbol: bal.get(bn.symbol_info(p.symbol)["base"], 0.0)
                                         for p in self.store.positions() if p.market == "binance"}
+            cb = getattr(self.data, "coinbase", None)
+            if cb and cb.api_key and any(p.market == "coinbase" for p in self.store.positions()):
+                bal = cb.balances()
+                by_market["coinbase"] = {p.symbol: bal.get(cb.symbol_info(p.symbol)["base"], 0.0)
+                                         for p in self.store.positions() if p.market == "coinbase"}
+            et = getattr(self.data, "etrade", None)
+            if et and et.connected:
+                by_market["etrade"] = {k: v[0] for k, v in et.holdings().items()}
             if self.data.kis:
                 by_market["kis_kr"] = {k: v[0] for k, v in self.data.kis.kr_balance()[0].items()}
                 us = {}

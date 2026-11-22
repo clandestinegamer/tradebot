@@ -49,7 +49,7 @@ Run the tests with `pytest -q`.
 | **Dip-buy strategy** | `dip_buy` buys a sharp short-term drop (2-period RSI under 10) while price is still above its 200-candle average. It sells on the bounce back above the 5-candle average, or after 10 candles. It's meant for choppy markets where trend rules struggle. |
 | **Order guards** | No new stock buys in the first 15 minutes after the open. No buys when the bid-ask spread is over 0.3% or the last price is more than 5 minutes old. Exchange holidays are respected (US by rule, KRX from the KIS calendar). KRX orders use 최유리지정가 so they never sweep the order book. |
 | **Correlation limit** | Symbols that move together count as one bet. By default BTC and ETH share one slot, as do Samsung and SK Hynix. |
-| **Market regime** | No buys unless the wider market is in an uptrend: KRW-BTC for crypto, KODEX 200 for Korean stocks, SPY for US stocks, each closing above its 50-day average. |
+| **Market regime** | No buys unless the wider market is in an uptrend: BTC for crypto, KODEX 200 for Korean stocks, SPY for US stocks, each closing above its 50-day average. |
 | **Stops** | Each buy starts with a stop 2 × ATR below entry. Once the price is up by that same distance (+1R), the stop moves to break-even. After that it trails 3 × ATR below the highest price. There's no fixed take-profit, so winners can keep running. The bot checks stops every minute. |
 | **Risk** (`app/risk.py`) | Each position is capped at 10% of equity. A trade can lose at most 1% of equity if its stop is hit. At most 5 positions and 10 buys per day. New buys stop for the day after a 3% drawdown. **Sells are never blocked.** |
 | **Claude** (`app/ai_review.py`) | Claude looks at each buy and checks recent news. It can only **approve or veto**. It never starts a trade or changes the size. If Claude can't be reached, the buy is skipped. |
@@ -58,7 +58,29 @@ All limits are in `config.toml`.
 
 ## 3. Set up the real accounts
 
-**Binance (crypto, the default watchlist: BTCUSDT, ETHUSDT)**
+**Coinbase (crypto, the default watchlist: BTC-USD, ETH-USD)**
+
+Paper trading needs no keys: prices are public. Keys are only for live trading.
+1. Sign in at **portal.cdp.coinbase.com** (Coinbase Developer Platform) with your Coinbase account → **API Keys** → **Create API key**.
+2. Permissions: **View** and **Trade** only. **Never tick Transfer** (that allows withdrawals).
+3. Under advanced settings, choose signature algorithm **ECDSA**, and add your server's fixed IP to the **IP allowlist**.
+4. Put the key name (`organizations/…/apiKeys/…`) in `.env` as `COINBASE_API_KEY` and the whole private key, including the `-----BEGIN…` and `-----END…` lines, as `COINBASE_API_SECRET` (on one line, with each line break written as `
+`, inside double quotes).
+5. Keep US dollars in your Coinbase USD balance; the bot buys with USD.
+
+Coinbase's Advanced Trade fees for small accounts are high (about 1.2% per trade at the lowest tier), so `[fees] coinbase` is set to 1.20 to keep paper results honest. Check your own tier and adjust.
+
+**E*TRADE (US stocks: AAPL, SPY in the default watchlist)**
+
+Paper trading needs no keys: daily history and prices come free from Yahoo Finance. E*TRADE's API has no price history, so Yahoo supplies it in live mode too.
+1. Sign in at **developer.etrade.com** with your E*TRADE login and request an API key. You get a **sandbox** key first (fake data, for testing); a **production** key needs E*TRADE's API agreement.
+2. Put them in `.env` as `ETRADE_CONSUMER_KEY` and `ETRADE_CONSUMER_SECRET`, with `ETRADE_ENV=sandbox` (or `live` for the production key). If you have more than one account, also set `ETRADE_ACCOUNT_ID` (the account number shown in E*TRADE).
+3. **Log in once a day** in the app: Settings → E*TRADE → Log in, sign in on E*TRADE's page, and paste the short code it shows. E*TRADE ends the connection every night at midnight New York time (2 PM in Korea), so in live mode stock trading pauses until you log in; the app reminds you. Paper mode doesn't need the login.
+4. With less than $25,000 in the account, US rules allow only 3 same-day round trips in 5 trading days. The bot stops opening new stock positions after 3 (`[execution] pdt_guard`).
+
+E*TRADE normally serves US residents. If you live abroad, check with E*TRADE that your account can trade before relying on it.
+
+**Binance (crypto, USDT pairs)**
 1. On binance.com, go to Profile → **API Management** → **Create API** → *System generated*.
 2. Edit restrictions: tick **Enable Reading** and **Enable Spot & Margin Trading** only. **Never tick Enable Withdrawals**, Margin loan, Futures or Universal Transfer.
 3. Choose **Restrict access to trusted IPs only** and enter your server's fixed IP.

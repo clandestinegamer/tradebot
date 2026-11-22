@@ -79,11 +79,11 @@ class Calendar:
         self._lock = threading.Lock()
 
     def is_trading_day(self, market: str, d: date) -> bool:
-        if market in ("upbit", "binance"):
+        if market in ("upbit", "binance", "coinbase"):
             return True
         if d.weekday() >= 5:
             return False
-        if market == "kis_us":
+        if market in ("kis_us", "etrade"):
             return d not in nyse_holidays(d.year) and d not in self.us_extra
         if d in self.krx_extra:
             return False

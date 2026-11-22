@@ -77,6 +77,7 @@
       <div class="row"><span>Open risk <b id="orisk">—</b></span><span>In USD <b id="usd">—</b></span><span>FX effect <b id="fxe">—</b></span></div>
       <svg class="spark" id="spark" viewBox="0 0 300 70" preserveAspectRatio="none"></svg>
       <div class="err" id="lastErr"></div>
+      <div class="err" id="etBanner"></div>
     </div>
     <div class="card">
       <h2><span>Controls</span><span id="ai"></span></h2>
@@ -133,7 +134,7 @@
     <div class="card"><h2>Watchlist</h2><div id="symForm"></div>
       <details><summary>Add a symbol</summary>
         <input id="ns_symbol" placeholder="Symbol (e.g. SOLUSDT, 000660, MSFT)">
-        <select id="ns_market"><option value="binance">Binance (crypto, USDT)</option><option value="upbit">Upbit (crypto, KRW)</option><option value="kis_kr">KRX (Korean stock)</option><option value="kis_us">US stock</option></select>
+        <select id="ns_market"><option value="coinbase">Coinbase (crypto, USD — e.g. BTC-USD)</option><option value="etrade">E*TRADE (US stock)</option><option value="binance">Binance (crypto, USDT)</option><option value="upbit">Upbit (crypto, KRW)</option><option value="kis_kr">KRX (Korean stock)</option><option value="kis_us">US stock (KIS)</option></select>
         <select id="ns_strategy"><option value="trend_rsi">trend_rsi</option><option value="vol_breakout">vol_breakout</option><option value="dip_buy">dip_buy</option><option value="auto">auto (switches trend/dip by market type)</option></select>
         <select id="ns_interval"><option value="day">day</option><option value="60m">60m (crypto only)</option><option value="240m">240m (crypto only)</option></select>
         <select id="ns_exchange"><option value="NASD">NASDAQ</option><option value="NYSE">NYSE</option><option value="AMEX">AMEX / Arca</option></select>
@@ -161,6 +162,16 @@
         <div class="sub">Updates download from your bot server and install by themselves when you leave the app.</div></div>
       <div class="btns" style="margin-top:8px"><button class="small" id="appUpdBtn" onclick="TradeBotApp.checkForUpdate()">Check for updates</button>
         <button class="small" onclick="TradeBotApp.changeServer()">Change server</button></div></div>
+    <div class="card" id="etCard" style="display:none"><h2><span>E*TRADE</span><span id="etState"></span></h2>
+      <p class="mut" style="font-size:13px" id="etHelp">E*TRADE needs you to log in once a day (the connection ends every night at midnight New York time, 2 PM in Korea). Paper trading doesn't need it: it uses free delayed prices.</p>
+      <div class="btns"><button class="small primary" id="etLoginBtn" onclick="etLogin()">Log in to E*TRADE</button>
+        <button class="small" id="etOutBtn" onclick="etLogout()" style="display:none">Disconnect</button></div>
+      <div id="etStep2" style="display:none;margin-top:8px">
+        <p style="font-size:13px">1. <a id="etLink" href="#" target="_blank" rel="noopener noreferrer" style="color:var(--acc);font-weight:600">Open the E*TRADE login page</a>, sign in and press <b>Accept</b>.<br>
+        2. E*TRADE shows a short code. Copy it, come back here and paste it below.</p>
+        <input id="etCode" autocomplete="off" autocapitalize="characters" placeholder="Verification code">
+        <button class="small" style="margin-top:6px" onclick="etVerify()">Connect</button></div>
+      <div class="err" id="etMsg"></div></div>
     <div class="card" id="paperCard"><h2>Paper account</h2>
       <p class="mut" style="font-size:13px">Start the practice account over: closes nothing at a broker, just wipes paper positions and trade history and resets the cash. Useful after switching exchange. Type <b>RESET</b> to confirm.</p>
       <input id="resetTxt" autocomplete="off" placeholder="RESET">
@@ -186,7 +197,8 @@ const cls = v => v > 0 ? 'up' : v < 0 ? 'dn' : '';
 const num = v => v == null ? '—' : (Math.abs(v) >= 1000 ? Math.round(v).toLocaleString('en-US') : (+v).toLocaleString('en-US', {maximumFractionDigits: 4}));
 const ago = iso => { if (!iso) return 'never'; const s = (Date.now() - new Date(iso)) / 1000; return s < 60 ? Math.round(s) + 's ago' : s < 3600 ? Math.round(s/60) + 'm ago' : new Date(iso).toLocaleString(); };
 const when = iso => iso ? new Date(iso).toLocaleString([], {month:'short', day:'numeric', hour:'2-digit', minute:'2-digit'}) : '—';
-const MKT = {upbit: 'Upbit', binance: 'Binance', kis_kr: 'KRX', kis_us: 'US'};
+const MKT = {upbit: 'Upbit', binance: 'Binance', coinbase: 'Coinbase', kis_kr: 'KRX', kis_us: 'US', etrade: 'E*TRADE'};
+const CRYPTO = ['upbit', 'binance', 'coinbase'];
 
 async function api(path, opts = {}) {
   const r = await fetch(path, {...opts, headers: {'Authorization': 'Bearer ' + SID, 'Content-Type': 'application/json', ...(opts.headers || {})}});
@@ -241,6 +253,9 @@ function render(s) {
   $('usd').textContent = s.usd ? (+s.usd.pct_of_equity).toFixed(0) + '%' : '—';
   $('fxe').textContent = s.usd ? won(s.usd.fx_effect_krw) : '—'; $('fxe').className = s.usd ? cls(s.usd.fx_effect_krw) : '';
   $('lastErr').textContent = s.last_error ? '⚠ ' + s.last_error : '';
+  const et = s.etrade || {};
+  $('etBanner').textContent = et.used && et.live_mode && et.configured && !et.connected ? '🔑 E*TRADE login needed today — stock trades are paused (Settings → E*TRADE)' : '';
+  renderEtrade(et);
   $('pauseBtn').textContent = s.paused ? 'Resume' : 'Pause'; $('pauseBtn').className = s.paused ? 'primary' : '';
   $('ai').innerHTML = s.ai_active ? '<span class="up">Claude review on</span>' : (s.ai_enabled ? '<span class="dn">AI key missing</span>' : 'AI review off');
   const swing = s.positions.filter(p => !/^(core|dca|grid):/.test(p.key));
@@ -351,7 +366,7 @@ function toggleSym(i, on) { const syms = SET.symbols.map(s => ({...s})); syms[i]
 function removeSym(i) { if (!confirm('Remove ' + SET.symbols[i].symbol + ' from the watchlist?')) return; const syms = SET.symbols.filter((_, j) => j !== i); saveSettings({symbols: syms}, 'symErr'); }
 function addSymbol() {
   const market = $('ns_market').value, sym = {symbol: $('ns_symbol').value.trim().toUpperCase(), market, strategy: $('ns_strategy').value,
-    interval: (market === 'upbit' || market === 'binance') ? $('ns_interval').value : 'day', exchange: $('ns_exchange').value, params: {}, enabled: true, inverse: $('ns_inverse').checked};
+    interval: CRYPTO.includes(market) ? $('ns_interval').value : 'day', exchange: $('ns_exchange').value, params: {}, enabled: true, inverse: $('ns_inverse').checked};
   if (!sym.symbol) return; saveSettings({symbols: [...SET.symbols, sym]}, 'symErr'); $('ns_symbol').value = '';
 }
 async function backupNow() { try { const r = await post('/api/backup'); $('backupMsg').textContent = `${r.file} (${r.size_kb} KB) — ${r.shipped.join(', ') || 'kept on the server'}`; } catch (e) { $('backupMsg').textContent = e.message; } }
@@ -422,6 +437,30 @@ async function kill() {
   try { const r = await post('/api/kill', {confirm: $('killTxt').value.trim()}); $('killMsg').textContent = r.results.join(' · ') || 'No positions.'; $('killTxt').value = ''; load(); }
   catch (e) { $('killMsg').textContent = e.message; }
 }
+
+function renderEtrade(et) {
+  if (!$('etCard')) return;
+  $('etCard').style.display = et.configured || et.used ? '' : 'none';
+  if (!et.configured) {
+    $('etState').textContent = 'not set up';
+    $('etHelp').textContent = 'E*TRADE symbols trade on paper with free delayed prices. To use your real account, the E*TRADE keys have to be added to the server first.';
+    $('etLoginBtn').style.display = 'none'; return;
+  }
+  $('etState').innerHTML = et.connected ? '<span class="up">connected' + (et.env === 'sandbox' ? ' (sandbox)' : '') + '</span>' : '<span class="dn">not logged in today</span>';
+  $('etLoginBtn').style.display = et.connected ? 'none' : ''; $('etOutBtn').style.display = et.connected ? '' : 'none';
+  if (et.connected) $('etStep2').style.display = 'none';
+  if (et.connected && et.expires_utc) $('etMsg').textContent = 'Good until ' + new Date(et.expires_utc).toLocaleString([], {weekday: 'short', hour: '2-digit', minute: '2-digit'});
+  else if (et.error) $('etMsg').textContent = et.error;
+}
+async function etLogin() {
+  try { const r = await post('/api/etrade/login'); $('etLink').href = r.url; $('etStep2').style.display = ''; $('etMsg').textContent = ''; }
+  catch (e) { $('etMsg').textContent = e.message; }
+}
+async function etVerify() {
+  try { const st = await post('/api/etrade/verify', {code: $('etCode').value.trim()}); $('etCode').value = ''; renderEtrade(st); load(); }
+  catch (e) { $('etMsg').textContent = e.message; }
+}
+async function etLogout() { try { renderEtrade(await post('/api/etrade/logout')); $('etMsg').textContent = 'Disconnected.'; } catch (e) { $('etMsg').textContent = e.message; } }
 
 async function paperReset() {
   try { await post('/api/paper/reset', {confirm: $('resetTxt').value.trim()}); $('resetMsg').textContent = 'Done — fresh paper account.'; $('resetTxt').value = ''; load(); }

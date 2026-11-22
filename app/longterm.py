@@ -113,7 +113,7 @@ class LongTerm:
         cost = fill.qty * p.avg_price * fx
         pnl = fill.qty * fill.price * fx - cost - fill.fee_krw
         p.qty -= fill.qty
-        if p.qty <= 1e-9 or (s.market in ("upbit", "binance") and p.qty * price * fx < 1000):
+        if p.qty <= 1e-9 or (s.market in ("upbit", "binance", "coinbase") and p.qty * price * fx < 1000):
             self.e.store.delete_position(key)
         else:
             self.e.store.save_position(p)

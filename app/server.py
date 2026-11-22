@@ -17,6 +17,8 @@ from pydantic import BaseModel
 from .ai_review import AIReviewer
 from .alerts import Notifier
 from .brokers.binance import BinanceClient
+from .brokers.coinbase import CoinbaseClient
+from .brokers.etrade import ETradeClient, ETradeError
 from .brokers.kis import KISClient
 from .brokers.upbit import UpbitClient
 from .config import EDITABLE_RISK, Config, load_config, symbols_to_dicts
@@ -39,6 +41,12 @@ def build_engine(cfg: Config, store: Store | None = None, ai_client=None, notifi
     store = store or Store(cfg.db_path)
     upbit = UpbitClient(s.upbit_access, s.upbit_secret)
     binance = BinanceClient(s.binance_key, s.binance_secret)
+    coinbase = CoinbaseClient(s.coinbase_key, s.coinbase_secret)
+    etrade = ETradeClient(s.etrade_key, s.etrade_secret, s.etrade_env, s.etrade_account,
+                          session_file=Path(cfg.db_path).parent / "etrade_session.json")
+    if cfg.is_live and any(x.market == "etrade" for x in cfg.symbols) and not etrade.configured:
+        log.warning("E*TRADE keys missing in .env: E*TRADE symbols are paused")
+        store.event("E*TRADE keys not set up yet: E*TRADE symbols are paused until they're added to .env", "warn")
     kis = None
     if s.kis_app_key:
         kis = KISClient(s.kis_app_key, s.kis_app_secret, s.kis_account_no, s.kis_account_product, s.kis_env)
@@ -47,9 +55,9 @@ def build_engine(cfg: Config, store: Store | None = None, ai_client=None, notifi
         log.warning("KIS keys missing in .env: stock symbols are paused, crypto keeps trading")
         store.event("KIS keys not set up yet: stock symbols are paused until they're added to .env", "warn")
     fx = FXRates(store, cfg.usd_krw, online=cfg.data_source == "live")
-    data = MarketData(cfg, upbit=upbit, kis=kis, binance=binance)
+    data = MarketData(cfg, upbit=upbit, kis=kis, binance=binance, coinbase=coinbase, etrade=etrade)
     data.fx_rates = fx
-    ex = LiveExecutor(cfg, upbit, kis, binance, fx=fx.usd_krw) if cfg.is_live else PaperExecutor(cfg, store)
+    ex = LiveExecutor(cfg, upbit, kis, binance, fx=fx.usd_krw, coinbase=coinbase, etrade=etrade)         if cfg.is_live else PaperExecutor(cfg, store)
     ai = AIReviewer(cfg.ai, s.anthropic_key, client=ai_client)
     notifier = notifier or Notifier(s, store, cfg.alerts.error_cooldown_minutes)
     return Engine(cfg, store, data, ex, ai, notifier=notifier, fx=fx)
@@ -63,6 +71,10 @@ class LoginBody(BaseModel):
 
 class KillBody(BaseModel):
     confirm: str
+
+
+class CodeBody(BaseModel):
+    code: str
 
 
 class AskBody(BaseModel):
@@ -79,7 +91,7 @@ def _candle_utc(market: str, ts: str, demo: bool) -> datetime | None:
     try:
         if demo:
             return datetime.fromisoformat(ts).replace(tzinfo=timezone.utc)
-        if market in ("upbit", "binance"):
+        if market in ("upbit", "binance", "coinbase"):
             return datetime.fromisoformat(ts).replace(tzinfo=ZoneInfo("Asia/Seoul")).astimezone(timezone.utc)
         d = datetime.strptime(ts, "%Y%m%d")
         if market == "kis_kr":
@@ -297,8 +309,9 @@ def build_app(cfg: Config | None = None, engine: Engine | None = None, run_loop:
             "risk": {k: getattr(c.risk, k) for k in EDITABLE_RISK},
             "regime": {"enabled": c.regime.enabled,
                        "status": {m: getattr(e.data, "_regime_cache", {}).get(m, (0, None, ""))[2]
-                                  for m in ("upbit", "binance", "kis_kr", "kis_us")}},
+                                  for m in ("upbit", "binance", "coinbase", "kis_kr", "kis_us", "etrade")}},
             "reconcile": store.get("reconcile_result"),
+            "etrade": etrade_payload(),
             "backup_last": store.get("backup_last"), "guardian_seen": store.get("guardian_seen"),
             "live_capital_krw": c.live_capital_krw if c.is_live else 0,
             "fast_stops": getattr(app_watcher, "status", None) if app_watcher else "off",
@@ -491,6 +504,48 @@ def build_app(cfg: Config | None = None, engine: Engine | None = None, run_loop:
                 v.store.reset_paper(v.cfg.starting_cash_krw)
                 v.last_prices.clear()
         return {"ok": True}
+
+    # ── E*TRADE daily login ──
+    def etrade_payload() -> dict:
+        et = getattr(engine.data, "etrade", None)
+        st = et.status() if et else {"configured": False, "connected": False}
+        st["used"] = any(s.market == "etrade" for s in engine.cfg.symbols)
+        st["live_mode"] = engine.cfg.is_live
+        return st
+
+    @app.get("/api/etrade", dependencies=[Depends(auth)])
+    def etrade_status():
+        return etrade_payload()
+
+    @app.post("/api/etrade/login", dependencies=[Depends(auth)])
+    def etrade_login():
+        et = getattr(engine.data, "etrade", None)
+        if not et:
+            raise HTTPException(400, "E*TRADE isn't set up on this bot")
+        try:
+            return {"url": et.start_login()}
+        except ETradeError as ex:
+            raise HTTPException(400, str(ex))
+
+    @app.post("/api/etrade/verify", dependencies=[Depends(auth)])
+    def etrade_verify(body: CodeBody):
+        et = getattr(engine.data, "etrade", None)
+        if not et:
+            raise HTTPException(400, "E*TRADE isn't set up on this bot")
+        try:
+            et.finish_login(body.code)
+        except ETradeError as ex:
+            raise HTTPException(400, str(ex))
+        store.event("E*TRADE connected for today (until midnight US Eastern)")
+        return etrade_payload()
+
+    @app.post("/api/etrade/logout", dependencies=[Depends(auth)])
+    def etrade_logout():
+        et = getattr(engine.data, "etrade", None)
+        if et:
+            et.logout()
+            store.event("E*TRADE disconnected")
+        return etrade_payload()
 
     @app.post("/api/retest", dependencies=[Depends(auth)])
     def retest():

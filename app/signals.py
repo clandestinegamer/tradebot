@@ -326,11 +326,11 @@ class MarketSignals:
             return []
         out = []
         checks = [("macro", lambda: self.macro(market))]
-        if market in ("kis_kr", "kis_us"):
+        if market in ("kis_kr", "kis_us", "etrade"):
             checks.append(("vix", self.vix))
             if symbol and market == "kis_kr":
                 checks.append(("krx_flows", lambda: self.krx_flows(symbol)))
-            if symbol and market == "kis_us":
+            if symbol and market in ("kis_us", "etrade"):
                 checks.append(("earnings", lambda: self.earnings(symbol)))
         else:
             checks += [("etf_flows", self.etf_flows), ("funding", self.funding),

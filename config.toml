@@ -4,7 +4,7 @@
 
 [general]
 trading_mode = "paper"        # "paper" = simulated fills with real prices | "live" = real orders
-data_source  = "live"         # "live" = real Upbit/KIS prices | "demo" = synthetic prices (no keys needed)
+data_source  = "live"         # "live" = real exchange prices | "demo" = synthetic prices (no keys needed)
 loop_seconds = 60             # how often the bot checks the markets
 starting_cash_krw = 10000000  # paper account starting balance (₩10M)
 usd_krw = 1400                # FX rate used to value US stocks in KRW (paper accounting / sizing)
@@ -35,17 +35,22 @@ min_order_krw        = 10000  # Binance minimum is about $5 (Upbit ₩5,000)
 [fees]                        # estimates, per side, in % — check your own fee schedule
 upbit  = 0.05
 binance = 0.10                # 0.075% if you pay fees in BNB
+coinbase = 1.20               # Advanced Trade taker fee at the lowest volume tier — check yours (Settings → Fees)
+etrade = 0.05                 # $0 commission; small allowance for regulatory fees and slippage
 kis_kr = 0.10                 # includes an allowance for the sell-side transaction tax
 kis_us = 0.25
 
 [risk.market_risk_mult]       # scale risk-per-trade by market (ATR sizing already shrinks jumpy assets;
 upbit  = 0.75                 #  this adds a margin for crypto's 24/7 gaps and weekend moves)
 binance = 0.75
+coinbase = 0.75
 kis_kr = 1.0
 kis_us = 1.0
+etrade = 1.0
 
 [correlation]                 # symbols that move together count as ONE bet
-groups = [["binance:BTCUSDT", "binance:ETHUSDT"], ["kis_kr:005930", "kis_kr:000660"]]
+groups = [["coinbase:BTC-USD", "coinbase:ETH-USD", "binance:BTCUSDT", "binance:ETHUSDT"],
+          ["kis_kr:005930", "kis_kr:000660"]]
 max_per_group = 1
 
 [execution]
@@ -87,6 +92,8 @@ enabled = true
 ma      = 50                  # benchmark's last daily close must be above its 50-day average
 upbit   = "KRW-BTC"           # crypto benchmark (Upbit)
 binance = "BTCUSDT"           # crypto benchmark (Binance)
+coinbase = "BTC-USD"          # crypto benchmark (Coinbase)
+etrade  = "SPY"               # S&P 500 ETF (E*TRADE symbols; history from Yahoo Finance)
 kis_kr  = "069500"            # KODEX 200 ETF (tracks KOSPI 200)
 kis_us  = "SPY"               # S&P 500 ETF
 kis_us_exchange = "AMEX"      # SPY trades on NYSE Arca = KIS code AMEX
@@ -189,8 +196,9 @@ ai_enabled = false
 risk = { stop_loss_atr = 1.5, trail_atr = 2.0 }
 
 # ── Watchlist ────────────────────────────────────────────────
-# market: "binance" (crypto, USDT pairs, 24/7) | "upbit" (crypto, KRW pairs) | "kis_kr" (KOSPI/KOSDAQ) | "kis_us" (US stocks)
-# interval: binance/upbit → "60m", "240m", "day" ; kis_* → "day"
+# market: "coinbase" (crypto, USD pairs like BTC-USD, 24/7) | "etrade" (US stocks via E*TRADE)
+#         | "binance" (crypto, USDT pairs) | "upbit" (crypto, KRW pairs) | "kis_kr" (KOSPI/KOSDAQ) | "kis_us" (US stocks via KIS)
+# interval: crypto → "60m", "240m", "day" ; stocks → "day"
 # strategy: "trend_rsi" (trend-following) | "vol_breakout" (breakout) | "dip_buy" (buy dips in an uptrend)
 # params (optional): override strategy settings — paste what `python -m app.backtest --walkforward` recommends.
 #   trend_rsi:    fast=20, slow=50, long_ma=200, adx_min=20, vol_mult=1.2, rsi_max=70   (0 turns a filter off)
@@ -203,14 +211,14 @@ risk = { stop_loss_atr = 1.5, trail_atr = 2.0 }
 # strategy = "auto" switches between trend_rsi (trending, ADX ≥ 20) and dip_buy (choppy) automatically.
 
 [[symbols]]
-symbol = "BTCUSDT"
-market = "binance"
+symbol = "BTC-USD"
+market = "coinbase"
 interval = "60m"
 strategy = "trend_rsi"
 
 [[symbols]]
-symbol = "ETHUSDT"
-market = "binance"
+symbol = "ETH-USD"
+market = "coinbase"
 interval = "60m"
 strategy = "trend_rsi"
 
@@ -222,7 +230,12 @@ strategy = "trend_rsi"
 
 [[symbols]]
 symbol = "AAPL"
-market = "kis_us"
-exchange = "NASD"     # NASD | NYSE | AMEX
+market = "etrade"
+interval = "day"
+strategy = "trend_rsi"
+
+[[symbols]]
+symbol = "SPY"        # S&P 500 ETF
+market = "etrade"
 interval = "day"
 strategy = "trend_rsi"

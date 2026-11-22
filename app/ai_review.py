@@ -60,8 +60,8 @@ class AIReviewer:
             return self._fail("ANTHROPIC_API_KEY is not set")
 
         venue = {"upbit": "Upbit (Korean crypto exchange, KRW pairs)", "binance": "Binance (crypto, USDT pairs)",
-                 "kis_kr": "KRX (Korean stock)",
-                 "kis_us": "US stock exchange"}[market]
+                 "coinbase": "Coinbase (crypto, USD pairs)", "kis_kr": "KRX (Korean stock)",
+                 "kis_us": "US stock exchange", "etrade": "US stock exchange (via E*TRADE)"}.get(market, market)
         prompt = (
             f"Proposed BUY: {symbol} on {venue}\n"
             f"Price: {price:,.4f} | stop-loss: {stop:,.4f} | take-profit: {target:,.4f}\n"

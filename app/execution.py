@@ -1,9 +1,11 @@
-"""Order execution: PaperExecutor (simulated) and LiveExecutor (real Upbit / Binance / KIS orders)."""
+"""Order execution: PaperExecutor (simulated) and LiveExecutor (real Upbit / Binance / Coinbase / KIS / E*TRADE orders)."""
 from __future__ import annotations
 
 import time
 
 from .brokers.binance import BinanceClient
+from .brokers.coinbase import CoinbaseClient
+from .brokers.etrade import ETradeClient, ETradeLoginNeeded
 from .brokers.kis import KISClient
 from .brokers.upbit import UpbitClient
 from .config import Config, SymbolCfg
@@ -54,18 +56,30 @@ class LiveExecutor:
     mode = "live"
 
     def __init__(self, cfg: Config, upbit: UpbitClient | None, kis: KISClient | None,
-                 binance: BinanceClient | None = None, fx=None):
+                 binance: BinanceClient | None = None, fx=None, coinbase: CoinbaseClient | None = None,
+                 etrade: ETradeClient | None = None):
         self.cfg, self.upbit, self.kis, self.binance = cfg, upbit, kis, binance
-        self._fx = fx or (lambda: cfg.usd_krw)   # USD→KRW, for Binance's USDT balance
+        self.coinbase, self.etrade = coinbase, etrade
+        self._fx = fx or (lambda: cfg.usd_krw)   # USD→KRW, for USD / USDT balances
 
     def _binance_ready(self) -> bool:
         return bool(self.binance and self.binance.api_key)
+
+    def _coinbase_ready(self) -> bool:
+        return bool(self.coinbase and self.coinbase.api_key)
+
+    def _etrade_ready(self) -> bool:
+        return bool(self.etrade and self.etrade.connected)
 
     def cash_krw(self, market: str | None = None) -> float:
         if market == "upbit":
             return self.upbit.krw_available() if self.upbit else 0.0
         if market == "binance":
             return self.binance.free("USDT") * self._fx() if self._binance_ready() else 0.0
+        if market == "coinbase":
+            return self.coinbase.free("USD") * self._fx() if self._coinbase_ready() else 0.0
+        if market == "etrade":
+            return self.etrade.cash() * self._fx() if self._etrade_ready() else 0.0
         if market in ("kis_kr", "kis_us"):
             # kis_us assumes 통합증거금 (integrated margin) so KRW can fund USD buys
             return self.kis.kr_balance()[1] if self.kis else 0.0
@@ -77,6 +91,10 @@ class LiveExecutor:
             total += self.upbit.krw_available()
         if self._binance_ready():
             total += self.binance.free("USDT") * self._fx()
+        if self._coinbase_ready():
+            total += self.coinbase.free("USD") * self._fx()
+        if self._etrade_ready():
+            total += self.etrade.cash() * self._fx()
         if self.kis and self.kis.app_key:
             total += self.kis.kr_balance()[1]
         return total
@@ -116,6 +134,7 @@ class LiveExecutor:
         return max(0.0, filled), oid
 
     last_note = ""
+    etrade_wait_seconds = 20.0   # how long an E*TRADE limit order gets to fill before the rest is cancelled
 
     def _kis_wait(self, s: SymbolCfg, before: float, side: str, timeout: float = 20) -> tuple[float, float]:
         deadline = time.time() + timeout
@@ -135,11 +154,59 @@ class LiveExecutor:
             fee_usdt += f["quote"] * fee_rate
         return Fill(True, f["qty"], f["avg_price"], fee_usdt * fx, f["order_id"])
 
+    def _coinbase_fill(self, f: dict, fx: float) -> Fill:
+        if f["qty"] <= 0:
+            return Fill(False, order_id=f["order_id"], message=f"order {f['state']} with no fill")
+        return Fill(True, f["qty"], f["avg_price"], f["fee_usd"] * fx, f["order_id"])
+
+    def _etrade_held(self, symbol: str) -> float:
+        return self.etrade.holdings().get(symbol, (0.0, 0.0))[0]
+
+    def _etrade_order(self, s: SymbolCfg, side: str, qty: int, price: float, fx: float) -> Fill:
+        """Marketable day-limit order (0.5% through the price); whatever hasn't filled in ~20 s is cancelled.
+        Fills are confirmed from the E*TRADE portfolio, like KIS."""
+        if not self._etrade_ready():
+            return Fill(False, message="E*TRADE login needed today (Settings → E*TRADE)")
+        before = self._etrade_held(s.symbol)
+        if side == "sell":
+            qty = min(int(qty), int(before))
+            if qty <= 0:
+                return Fill(False, message="E*TRADE shows no shares to sell")
+        sign = 1 if side == "buy" else -1
+        limit = round(price * (1 + sign * 0.005), 2)
+        try:
+            oid = self.etrade.limit_order(side, s.symbol, int(qty), limit)
+        except ETradeLoginNeeded as e:
+            return Fill(False, message=str(e))
+        deadline, now = time.time() + self.etrade_wait_seconds, before
+        while time.time() < deadline:
+            time.sleep(2)
+            now = self._etrade_held(s.symbol)
+            if abs(now - before) >= qty:
+                break
+        filled = abs(now - before)
+        if filled < qty:
+            try:
+                self.etrade.cancel(oid)
+            except Exception as err:      # e.g. it filled in the meantime
+                self.last_note = f"cancel failed — CHECK THE E*TRADE APP: {err}"
+            time.sleep(1)
+            filled = abs(self._etrade_held(s.symbol) - before)
+        if filled <= 0:
+            return Fill(False, order_id=oid, message="order didn't fill and was cancelled" +
+                        (f" ({self.last_note})" if self.last_note else ""))
+        return Fill(True, filled, price, filled * price * fx * self.cfg.fee_rate(s.market), oid)
+
     # ── orders ──
     def buy(self, s: SymbolCfg, qty: float, price: float, fx: float) -> Fill:
         fee_rate = self.cfg.fee_rate(s.market)
         if s.market == "binance":
             return self._binance_fill(self.binance.buy_market_quote(s.symbol, qty * price), fx, fee_rate)
+        if s.market == "coinbase":
+            return self._coinbase_fill(self.coinbase.buy_market_quote(s.symbol, qty * price), fx)
+        if s.market == "etrade":
+            self.last_note = ""
+            return self._etrade_order(s, "buy", int(qty), price, fx)
         if s.market == "upbit":
             o = self.upbit.buy_market_krw(s.symbol, qty * price)
             f = self.upbit.wait_fill(o["uuid"])
@@ -170,6 +237,15 @@ class LiveExecutor:
             if qty <= 0:
                 return Fill(False, message="Binance shows none of this coin to sell")
             return self._binance_fill(self.binance.sell_market(s.symbol, qty), fx, fee_rate)
+        if s.market == "coinbase":
+            held = self.coinbase.balances().get(self.coinbase.symbol_info(s.symbol)["base"], 0.0)
+            qty = min(qty, held)
+            if qty <= 0:
+                return Fill(False, message="Coinbase shows none of this coin to sell")
+            return self._coinbase_fill(self.coinbase.sell_market(s.symbol, qty), fx)
+        if s.market == "etrade":
+            self.last_note = ""
+            return self._etrade_order(s, "sell", int(qty), price, fx)
         if s.market == "upbit":
             o = self.upbit.sell_market(s.symbol, qty)
             f = self.upbit.wait_fill(o["uuid"])
