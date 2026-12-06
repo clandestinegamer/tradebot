@@ -374,6 +374,8 @@ def test_windows_app_files_and_translations(tmp_path):
         assert r.content == b"MZ-setup" and "TradeBot-Setup.exe" in r.headers["content-disposition"]
         r = c.get("/i18n.js")                                          # Korean translations for the dashboard
         assert r.status_code == 200 and "I18N" in r.text and "javascript" in r.headers["content-type"]
+        b = c.get("/api/build")                                        # open pages reload when this changes
+        assert b.status_code == 200 and len(b.json()["build"]) == 12 and b.headers["cache-control"] == "no-store"
 
 
 def test_fetch_app_gets_both_apps(tmp_path, monkeypatch):

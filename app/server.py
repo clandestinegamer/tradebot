@@ -1,6 +1,7 @@
 """FastAPI server: runs the bot in the background and serves the phone dashboard + API."""
 from __future__ import annotations
 
+import hashlib
 import hmac
 import logging
 import os
@@ -217,6 +218,13 @@ def build_app(cfg: Config | None = None, engine: Engine | None = None, run_loop:
                             headers={"Cache-Control": "no-store"})
 
     # ── health (no login; reveals nothing sensitive) ──
+    # ── dashboard version: open pages check this and reload themselves after an update ──
+    build = hashlib.sha256(b"".join(f.read_bytes() for f in sorted(DASH.iterdir()) if f.is_file())).hexdigest()[:12]
+
+    @app.get("/api/build", include_in_schema=False)
+    def dash_build():
+        return JSONResponse({"build": build}, headers={"Cache-Control": "no-store"})
+
     @app.get("/healthz", include_in_schema=False)
     def healthz():
         last = engine.last_tick

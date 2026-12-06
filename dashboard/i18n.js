@@ -133,6 +133,7 @@
     'Foreign/institution selling (KRX)': '외국인·기관 매도 (KRX)', 'US earnings dates': '미국 실적 발표일',
     'no finished examples yet': '아직 완료된 사례 없음', 'Main bot': '메인 봇', 'paper — your real settings': '모의 — 실제 설정',
     'live — your real settings': '실거래 — 실제 설정', 'filtered': '필터로 제외', 'approved': '승인됨',
+    'Updated to the latest version': '최신 버전으로 업데이트되었습니다',
     'Overview': '개요', 'Journal': '일지', 'Signals': '신호', 'Insights': '분석', 'Settings': '설정',
   };
 

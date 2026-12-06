@@ -500,6 +500,32 @@ $('lang_' + I18N.lang).className = 'small primary';
 let timer = null;
 function start() { $('login').style.display = 'none'; $('app').style.display = 'block'; load(true); clearInterval(timer); timer = setInterval(() => { if (document.querySelector('nav button.on').dataset.t !== 'settings') load(); }, 10000); }
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+
+// Hot fixes: when the server is updated, open pages reload themselves to get the new version
+// (checked every minute and whenever the app comes back to the screen). It waits while you're typing.
+let BUILD = null;
+async function checkBuild() {
+  let b;
+  try { b = (await (await fetch('/api/build', {cache: 'no-store'})).json()).build; } catch (e) { return; }
+  if (!BUILD) { BUILD = b; return; }
+  if (b === BUILD) return;
+  const a = document.activeElement;
+  if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.value) return;   // don't lose what you're typing; retry later
+  try { sessionStorage.setItem('tb_updated', '1'); } catch (e) {}
+  location.reload();
+}
+checkBuild();
+setInterval(checkBuild, 60000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checkBuild(); });
+try {
+  if (sessionStorage.getItem('tb_updated')) {
+    sessionStorage.removeItem('tb_updated');
+    const n = document.createElement('div');
+    n.textContent = 'Updated to the latest version';
+    n.style.cssText = 'position:fixed;left:50%;bottom:80px;transform:translateX(-50%);background:#1f6feb;color:#fff;padding:8px 14px;border-radius:10px;font-size:14px;z-index:99;box-shadow:0 4px 14px #0008';
+    document.body.appendChild(n); setTimeout(() => n.remove(), 4000);
+  }
+} catch (e) {}
 SID ? start() : showLogin();
 </script>
 </body>
