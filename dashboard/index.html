@@ -55,6 +55,10 @@
   details.grp>summary b{font-size:15px} details.grp>summary .sub{font-size:12.5px;color:var(--mut)}
   details.grp[open]>summary{margin-bottom:12px;border-color:var(--acc)}
   .grp-danger{border-color:#5a2a2d!important}
+  .tip{border-bottom:1px dotted currentColor;cursor:help}
+  .tippop{position:absolute;z-index:70;max-width:300px;background:#1f2630;color:var(--txt);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:13px;line-height:1.45;font-weight:400;box-shadow:0 6px 20px #000a;text-transform:none;letter-spacing:0}
+  details.cond>summary{list-style:none;cursor:pointer;color:var(--txt)} details.cond>summary::-webkit-details-marker{display:none}
+  details.cond .more{font-size:12.5px;color:var(--mut);margin-top:6px;line-height:1.45}
   .previewbar{position:sticky;top:0;z-index:50;background:var(--warn);color:#1b1300;font-size:13px;font-weight:600;text-align:center;padding:7px 10px}
   .tab{display:none} .tab.on{display:flex;flex-direction:column;gap:12px}
   #login{max-width:380px;margin:16vh auto 0;padding:0 16px;display:none}
@@ -105,8 +109,8 @@
     <div class="card">
       <h2><span>Equity</span><span id="tick"></span></h2>
       <div class="big" id="equity">—</div>
-      <div class="row"><span>Today <b id="day">—</b></span><span>Total <b id="total">—</b></span><span>From peak <b id="dd">—</b></span><span>Cash <b id="cash">—</b></span></div>
-      <div class="row"><span>Open risk <b id="orisk">—</b></span><span>In USD <b id="usd">—</b></span><span>FX effect <b id="fxe">—</b></span></div>
+      <div class="row"><span>Today <b id="day">—</b></span><span>Total <b id="total">—</b></span><span><span class="tip" data-g="From peak">From peak</span> <b id="dd">—</b></span><span>Cash <b id="cash">—</b></span></div>
+      <div class="row"><span><span class="tip" data-g="Open risk">Open risk</span> <b id="orisk">—</b></span><span><span class="tip" data-g="In USD">In USD</span> <b id="usd">—</b></span><span><span class="tip" data-g="FX effect">FX effect</span> <b id="fxe">—</b></span></div>
       <svg class="spark" id="spark" viewBox="0 0 300 70" preserveAspectRatio="none"></svg>
       <div class="err" id="lastErr"></div>
       <div class="err" id="etBanner"></div>
@@ -180,8 +184,8 @@
       <details><summary>Add a symbol</summary>
         <input id="ns_symbol" placeholder="Symbol (e.g. SOLUSDT, 000660, MSFT)">
         <select id="ns_market"><option value="coinbase">Coinbase (crypto, USD — e.g. BTC-USD)</option><option value="etrade">E*TRADE (US stock)</option><option value="binance">Binance (crypto, USDT)</option><option value="upbit">Upbit (crypto, KRW)</option><option value="kis_kr">KRX (Korean stock)</option><option value="kis_us">US stock (KIS)</option></select>
-        <select id="ns_strategy"><option value="trend_rsi">trend_rsi</option><option value="vol_breakout">vol_breakout</option><option value="dip_buy">dip_buy</option><option value="auto">auto (switches trend/dip by market type)</option></select>
-        <select id="ns_interval"><option value="day">day</option><option value="60m">60m (crypto only)</option><option value="240m">240m (crypto only)</option></select>
+        <select id="ns_strategy"><option value="trend_rsi">Trend following (rides uptrends)</option><option value="vol_breakout">Breakout (quick trades on sudden jumps)</option><option value="dip_buy">Buy the dip (buys short drops, sells the bounce)</option><option value="auto">Auto (picks trend or dip by itself)</option></select>
+        <select id="ns_interval"><option value="day">Daily candles</option><option value="60m">Hourly candles (crypto only)</option><option value="240m">4-hourly candles (crypto only)</option></select>
         <select id="ns_exchange"><option value="NASD">NASDAQ</option><option value="NYSE">NYSE</option><option value="AMEX">AMEX / Arca</option></select>
         <div class="switch"><span>Inverse ETF (only bought when the market is falling)</span><input type="checkbox" id="ns_inverse"></div>
         <button style="width:100%" onclick="addSymbol()">Add</button>
@@ -269,6 +273,47 @@ const num = v => v == null ? '—' : (Math.abs(v) >= 1000 ? Math.round(v).toLoca
 const ago = iso => { if (!iso) return 'never'; const s = (Date.now() - new Date(iso)) / 1000; return s < 60 ? Math.round(s) + 's ago' : s < 3600 ? Math.round(s/60) + 'm ago' : new Date(iso).toLocaleString(); };
 const when = iso => iso ? new Date(iso).toLocaleString([], {month:'short', day:'numeric', hour:'2-digit', minute:'2-digit'}) : '—';
 const MKT = {upbit: 'Upbit', binance: 'Binance', coinbase: 'Coinbase', kis_kr: 'KRX', kis_us: 'US', etrade: 'E*TRADE'};
+// Plain language: friendly names for the bot's codes, and short explanations shown when you tap a dotted word.
+const STRAT = {trend_rsi: 'Trend following', vol_breakout: 'Breakout', dip_buy: 'Buy the dip', auto: 'Auto (trend or dip)'};
+const IVL = {day: 'daily', '60m': 'hourly', '240m': '4-hourly'};
+const GLOSS = {
+  's:trend_rsi': 'Buys when a price is rising steadily and has just paused, and sells when the rise ends. Rides uptrends; sits out choppy markets.',
+  's:vol_breakout': 'Buys when the price suddenly jumps past its usual daily range on strong volume, and sells at the start of the next candle. Short, quick trades.',
+  's:dip_buy': 'Buys a sharp short drop while the longer trend is still up, and sells on the bounce. Works best in sideways markets.',
+  's:auto': 'Picks for itself: Trend following when the market is trending, Buy the dip when it is moving sideways.',
+  'From peak': 'How far your account is below the highest value it has reached.',
+  'Open risk': 'How much you would lose in total if every open position hit its stop-loss at the same time.',
+  'In USD': 'How much of your account is in US dollars (US stocks and dollar crypto), so the won–dollar rate changes its value.',
+  'FX effect': 'How much of your profit or loss came only from the won–dollar exchange rate moving.',
+  'profit factor': 'Money won divided by money lost. Above 1 means winning overall; 1.5 or more is good.',
+  'worst drop': 'The biggest fall from a high point to a low point along the way.',
+  'on new data': 'How the strategy did on recent prices it was NOT tuned on, compared with simply buying and holding the same amount.',
+  'candle': 'One bar on a price chart: the prices for one period (one hour, or one day).',
+};
+const strat = k => `<span class="tip" data-g="s:${esc(k)}">${esc(STRAT[k] || k)}</span>`;
+const ivl = k => esc(IVL[k] || k);
+const tipW = w => `<span class="tip" data-g="${w}">${w}</span>`;
+document.addEventListener('click', e => {
+  document.querySelectorAll('.tippop').forEach(x => x.remove());
+  const t = e.target.closest('.tip'); if (!t || !GLOSS[t.dataset.g]) return;
+  e.preventDefault(); e.stopPropagation();
+  const pop = document.createElement('div'); pop.className = 'tippop'; pop.textContent = GLOSS[t.dataset.g];
+  document.body.appendChild(pop);
+  const r = t.getBoundingClientRect(), w = Math.min(300, innerWidth - 24);
+  pop.style.left = Math.max(12, Math.min(r.left + scrollX, scrollX + innerWidth - w - 12)) + 'px';
+  pop.style.top = (r.bottom + scrollY + 6) + 'px';
+}, true);
+// Readable device names ("Chrome on Windows") for the signed-in devices list.
+function deviceName(d) {
+  d = d || '';
+  if (!d) return 'Unknown device';
+  if (/^TradeBot app/.test(d)) return 'TradeBot app on Android';
+  if (/^TradeBot Windows app/.test(d)) return 'TradeBot Windows app';
+  if (!/^Mozilla\//.test(d)) return /Android/.test(d) ? 'Android phone' : /Win/.test(d) ? 'Windows PC' : /iPhone|iPad/.test(d) ? 'iPhone' : /Mac/.test(d) ? 'Mac' : d;
+  const b = /Edg\//.test(d) ? 'Edge' : /OPR\//.test(d) ? 'Opera' : /SamsungBrowser/.test(d) ? 'Samsung Internet' : /Chrome\//.test(d) ? 'Chrome' : /Firefox\//.test(d) ? 'Firefox' : /Safari\//.test(d) ? 'Safari' : 'Browser';
+  const os = /Android/.test(d) ? 'Android' : /iPhone|iPad/.test(d) ? 'iPhone' : /Windows/.test(d) ? 'Windows' : /Mac OS X/.test(d) ? 'Mac' : /Linux/.test(d) ? 'Linux' : '';
+  return os ? `${b} on ${os}` : b;
+}
 const CRYPTO = ['upbit', 'binance', 'coinbase'];
 
 async function api(path, opts = {}) {
@@ -286,7 +331,7 @@ async function showLogin(msg) {
   try { const i = await (await fetch('/api/login-info')).json(); $('code').style.display = i.two_step ? 'block' : 'none'; } catch (e) {}
 }
 async function doLogin() {
-  const device = (window.TradeBotApp ? 'TradeBot app · ' : window.TradeBotDesktop ? 'TradeBot Windows app · ' : '') + (navigator.userAgentData && navigator.userAgentData.platform ? navigator.userAgentData.platform + ' · ' : '') + (/Android/.test(navigator.userAgent) ? 'Android phone' : navigator.platform || 'browser');
+  const device = window.TradeBotApp ? 'TradeBot app on Android' : window.TradeBotDesktop ? 'TradeBot Windows app' : deviceName(navigator.userAgent);
   const r = await fetch('/api/login', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({token: $('tok').value.trim(), code: $('code').value.trim(), device})});
   const d = await r.json().catch(() => ({}));
   if (!r.ok) { $('loginErr').textContent = d.detail || 'Sign-in failed'; return; }
@@ -339,18 +384,41 @@ function render(s) {
   const rg = Object.entries(s.regime.status).filter(([k, v]) => v);
   $('regime').innerHTML = !s.regime.enabled ? 'market filter off' : rg.length ? rg.map(([k, v]) => `<span class="${/above/.test(v) ? 'up' : 'dn'}">${MKT[k]} ${/above/.test(v) ? '▲' : '▼'}</span>`).join(' ') : '';
   $('watch').innerHTML = s.watchlist.map(w => `
-    <div class="item"><div class="top"><span>${esc(w.symbol)} <span class="mut" style="font-weight:400">${MKT[w.market]} · ${esc(w.interval)}</span>${w.enabled ? '' : '<span class="pill">off</span>'}${w.inverse ? '<span class="pill">inverse</span>' : ''}${w.retest && w.retest.pass != null ? `<span class="pill ${w.retest.pass ? 'pass' : 'fail'}">${w.retest.pass ? 'passes test' : 'fails test'}</span>` : ''}</span>
+    <div class="item"><div class="top"><span>${esc(w.symbol)} <span class="mut" style="font-weight:400">${MKT[w.market]} · ${ivl(w.interval)}</span>${w.enabled ? '' : '<span class="pill">off</span>'}${w.inverse ? '<span class="pill">inverse</span>' : ''}${w.retest && w.retest.pass != null ? `<span class="pill ${w.retest.pass ? 'pass' : 'fail'}">${w.retest.pass ? 'passes test' : 'fails test'}</span>` : ''}</span>
       <span>${num(w.price)}</span></div>
-      <div class="sub">${esc(w.strategy)} · ${w.open ? '<span class="up">market open</span>' : 'market closed'}</div></div>`).join('');
+      <div class="sub">${strat(w.strategy)} · ${w.open ? '<span class="up">market open</span>' : 'market closed'}</div></div>`).join('');
 }
 
 const COND = {vix: 'VIX (US fear gauge)', macro: 'Fed / CPI / jobs days', etf_flows: 'Bitcoin ETF flows', funding: 'Crypto funding rate', cb_premium: 'Coinbase premium', upbit_premium: 'Upbit premium', fear_greed: 'Crypto Fear & Greed'};
+// Each market check: a plain sentence for its state, and (tap to open) what it measures + the raw reading.
+const COND_PLAIN = {
+  vix: {what: 'The VIX measures how nervous US stock investors are. Above about 30 means fear. It affects US and Korean stock buys.',
+        ok: 'Stock markets are calm.', halve: 'Stock markets are nervous: stock buys are half size.', block: 'Stock markets are in panic: no new stock buys.'},
+  macro: {what: 'Big US announcements (Fed interest-rate decisions, inflation and jobs reports) can swing every market sharply on the day.',
+          ok: 'No big US announcement today.', block: 'Big US announcement today: no new buys until it has passed.'},
+  etf_flows: {what: 'Money moving in or out of US Bitcoin funds. Large outflows often come before crypto prices fall.',
+              ok: 'Money is flowing into Bitcoin funds normally.', block: 'Big investors are pulling money out of Bitcoin funds: no new crypto buys.'},
+  funding: {what: 'What crypto traders pay to bet on rising prices. When it is high, too many people are betting the same way and a sudden drop gets more likely.',
+            ok: 'Crypto traders are not over-betting on a rise.', block: 'Too many crypto traders are betting on a rise: no new crypto buys.'},
+  cb_premium: {what: "Compares Bitcoin's price on Coinbase (where US investors buy) with the rest of the world. A discount means US investors are selling.",
+               ok: 'US crypto buyers look normal.', block: 'US investors are selling crypto: no new crypto buys.'},
+  upbit_premium: {what: 'Compares crypto prices in Korea (Upbit) with the rest of the world. A big premium means the Korean market is overheated.',
+                  ok: 'Korean crypto prices are in line with the world.', block: 'Korean crypto prices are overheated: no new Upbit buys.'},
+  fear_greed: {what: "A 0–100 score of the crypto market's mood. Extreme greed often comes before a fall.",
+               ok: 'The crypto mood is normal.', block: 'The crypto market is extremely greedy: no new crypto buys.'},
+};
 async function renderConditions() {
   const c = await api('/api/conditions');
   if (!c.enabled) { $('conds').innerHTML = '<div class="empty">Market-condition filters are off.</div>'; return; }
+  const was = new Set([...document.querySelectorAll('#conds details[open]')].map(d => d.dataset.k));
   $('conds').innerHTML = Object.entries(COND).map(([k, label]) => { const r = c[k]; if (!r || r.state === 'off') return '';
     const col = r.state === 'caution' ? 'warn' : r.state === 'unavailable' ? 'mut' : 'up', icon = r.state === 'caution' ? (r.action === 'halve' ? '½' : '⛔') : r.state === 'unavailable' ? '?' : '✓';
-    return `<div class="item"><div class="top"><span>${label}</span><span class="${col}">${icon}</span></div><div class="sub">${esc(r.detail)}</div></div>`; }).join('');
+    const pl = COND_PLAIN[k] || {};
+    const say = r.state === 'unavailable' ? "Couldn't get this data right now, so this check is skipped." : r.state === 'caution' ? (pl[r.action] || pl.block || '') : (pl.ok || '');
+    return `<details class="item cond" data-k="${k}"${was.has(k) ? ' open' : ''}><summary><div class="top"><span>${label}</span><span class="${col}">${icon}</span></div>
+      <div class="sub" style="color:var(--txt)">${esc(say)}</div></summary>
+      <div class="more">${esc(pl.what || '')}</div><div class="more">Reading: <span data-notr>${esc(r.detail)}</span></div></details>`; }).join('') +
+    '<div class="sub" style="font-size:12px;margin-top:6px">Tap a line to see what it measures.</div>';
   $('wknd').innerHTML = ST.weekend_crypto ? '<span class="warn">weekend: crypto size reduced</span>' : '';
 }
 async function renderLongTerm() {
@@ -382,7 +450,7 @@ async function renderInsights() {
   const vs = await api('/api/variants');
   $('cmpCard').style.display = vs.length > 1 ? 'block' : 'none';
   if (vs.length > 1) $('cmp').innerHTML = vs.map(v => v.error ? `<div class="item"><div class="top"><span>${esc(v.name)}</span><span class="dn">error</span></div></div>` : `<div class="item"><div class="top"><span>${esc(v.name)}</span><span class="${cls(v.swing_pnl_krw)}">${won(v.swing_pnl_krw)} (${pct(v.swing_pnl_pct)})</span></div>
-    <div class="sub">${esc(v.description)}</div><div class="sub">${v.closed_trades} closed · win ${v.win_rate == null ? '—' : Math.round(v.win_rate) + '%'} · PF ${v.profit_factor == null ? '—' : v.profit_factor.toFixed(2)} · max DD ${(+v.max_drawdown_pct).toFixed(1)}% · ${v.open_positions} open</div></div>`).join('');
+    <div class="sub">${esc(v.description)}</div><div class="sub">${v.closed_trades} closed · win ${v.win_rate == null ? '—' : Math.round(v.win_rate) + '%'} · ${tipW('profit factor')} ${v.profit_factor == null ? '—' : v.profit_factor.toFixed(2)} · ${tipW('worst drop')} ${(+v.max_drawdown_pct).toFixed(1)}% · ${v.open_positions} open</div></div>`).join('');
   const sh = await api('/api/shadow');
   $('shadow').innerHTML = Object.values(sh.summary).map(x => `
     <div class="item"><div class="top"><span>${esc(x.label)}</span><span class="${x.total_r < 0 ? 'up' : x.total_r > 0 ? 'dn' : ''}">${x.closed ? (x.total_r > 0 ? '+' : '') + x.total_r + 'R' : '—'}</span></div>
@@ -397,7 +465,7 @@ async function renderInsights() {
     ['Position check', s.reconcile ? (s.reconcile.problems.length ? '⚠ ' + s.reconcile.problems.length + ' problem(s)' : 'OK ' + when(s.reconcile.ts)) : (s.mode === 'live' ? 'not run yet' : 'live mode only')]]
     .map(([a, b]) => `<span>${a}</span><span>${esc(b)}</span>`).join('');
   $('retest').innerHTML = s.watchlist.map(w => { const r = w.retest; return `<div class="item"><div class="top"><span>${esc(w.symbol)}</span>${r ? (r.error ? '<span class="dn">error</span>' : `<span class="pill ${r.pass ? 'pass' : 'fail'}">${r.pass ? 'PASS' : 'FAIL'}</span>`) : '<span class="mut">not tested yet</span>'}</div>
-    ${r && !r.error ? `<div class="sub">${r.date}: unseen ${pct(r.oos_return_pct)} vs hold ${pct(r.hold_same_size_pct)} · ${r.trades} trades · PF ${r.profit_factor ?? '∞'}</div>${(r.notes || []).map(n => `<div class="sub">• ${esc(n)}</div>`).join('')}${r.recommended_params ? `<div class="sub">suggested: ${esc(JSON.stringify(r.recommended_params))}</div>` : ''}` : r && r.error ? `<div class="sub">${esc(r.error)}</div>` : ''}</div>`; }).join('');
+    ${r && !r.error ? `<div class="sub">${r.date}: ${tipW('on new data')} ${pct(r.oos_return_pct)} vs just holding ${pct(r.hold_same_size_pct)} · ${r.trades} trades · ${tipW('profit factor')} ${r.profit_factor ?? '∞'}</div>${(r.notes || []).map(n => `<div class="sub">• ${esc(n)}</div>`).join('')}${r.recommended_params ? `<div class="sub">suggested: ${esc(JSON.stringify(r.recommended_params))}</div>` : ''}` : r && r.error ? `<div class="sub">${esc(r.error)}</div>` : ''}</div>`; }).join('');
 }
 
 async function renderSettings() {
@@ -413,7 +481,7 @@ async function renderSettings() {
   $('riskForm').innerHTML = Object.entries(SET.risk).map(([k, v]) => `<div class="field"><span>${labels[k][0]}<small>${labels[k][1]} · ${SET.ranges[k][0]}–${SET.ranges[k][1]}</small></span><input type="number" step="any" id="r_${k}" value="${v}"></div>`).join('');
   $('sw_regime').checked = SET.regime_enabled; $('sw_ai').checked = SET.ai_enabled;
   $('sw_sig').checked = SET.signals_enabled; $('sw_rank').checked = SET.ranking_enabled;
-  $('symForm').innerHTML = SET.symbols.map((s, i) => `<div class="item"><div class="top"><span>${esc(s.symbol)} <span class="mut" style="font-weight:400">${MKT[s.market]} · ${esc(s.strategy)} · ${esc(s.interval)}</span></span>
+  $('symForm').innerHTML = SET.symbols.map((s, i) => `<div class="item"><div class="top"><span>${esc(s.symbol)} <span class="mut" style="font-weight:400">${MKT[s.market]} · ${strat(s.strategy)} · ${ivl(s.interval)}</span></span>
       <input type="checkbox" ${s.enabled ? 'checked' : ''} onchange="toggleSym(${i}, this.checked)" style="width:auto;transform:scale(1.3)"></div>
       <div class="sub">${Object.keys(s.params || {}).length ? 'params ' + esc(JSON.stringify(s.params)) : 'default settings'} ${SET.held.includes(s.market + ':' + s.symbol) ? '· <b>position open</b>' : `· <a href="#" style="color:var(--dn)" onclick="removeSym(${i});return false">remove</a>`}</div></div>`).join('');
   const s = ST;
@@ -426,7 +494,7 @@ async function renderSettings() {
     `<div class="sub" style="margin-top:6px;font-size:12px">${esc(tr.note)}</div>`;
   renderAppCard();
   const ss = await api('/api/sessions');
-  $('sessions').innerHTML = ss.map(x => `<div class="item"><div class="top"><span>${esc(x.device)}${x.current ? ' <span class="pill pass">this device</span>' : ''}</span>${x.current ? '' : `<button class="small" onclick="revoke('${x.id}')">Sign out</button>`}</div><div class="sub">${esc(x.ip)} · last used ${when(x.last_seen)}</div></div>`).join('');
+  $('sessions').innerHTML = ss.map(x => `<div class="item"><div class="top"><span>${esc(deviceName(x.device))}${x.current ? ' <span class="pill pass">this device</span>' : ''}</span>${x.current ? '' : `<button class="small" onclick="revoke('${x.id}')">Sign out</button>`}</div><div class="sub">${esc(x.ip)} · last used ${when(x.last_seen)}</div></div>`).join('');
 }
 
 async function saveSettings(body, errEl) {

@@ -164,6 +164,44 @@
     'Apps & language': '앱 및 언어', 'Language, Windows app, Android app': '언어, 윈도우 앱, 안드로이드 앱',
     'Security & devices': '보안 및 기기', 'Signed-in devices, 2-step login': '로그인된 기기, 2단계 로그인',
     'Tax': '세금', 'Export closed trades for your tax return': '세금 신고용으로 청산된 거래 내보내기',
+    // plain language: strategies, timeframes, explanations
+    'Trend following': '추세 추종', 'Breakout': '돌파', 'Buy the dip': '눌림목 매수', 'Auto (trend or dip)': '자동 (추세 또는 눌림목)',
+    'daily': '일봉', 'hourly': '1시간봉', '4-hourly': '4시간봉',
+    'Trend following (rides uptrends)': '추세 추종 (상승 추세를 따라감)', 'Breakout (quick trades on sudden jumps)': '돌파 (급등 시 짧은 매매)',
+    'Buy the dip (buys short drops, sells the bounce)': '눌림목 매수 (짧은 하락에 사서 반등에 팖)', 'Auto (picks trend or dip by itself)': '자동 (추세/눌림목을 스스로 선택)',
+    'Daily candles': '일봉', 'Hourly candles (crypto only)': '1시간봉 (암호화폐만)', '4-hourly candles (crypto only)': '4시간봉 (암호화폐만)',
+    'Buys when a price is rising steadily and has just paused, and sells when the rise ends. Rides uptrends; sits out choppy markets.': '가격이 꾸준히 오르다 잠시 쉬었을 때 사고, 상승이 끝나면 팝니다. 상승 추세를 따라가고, 방향 없는 장에서는 쉽니다.',
+    'Buys when the price suddenly jumps past its usual daily range on strong volume, and sells at the start of the next candle. Short, quick trades.': '거래량이 많은 가운데 가격이 평소 하루 변동폭을 갑자기 넘어서면 사고, 다음 봉이 시작될 때 팝니다. 짧고 빠른 매매입니다.',
+    'Buys a sharp short drop while the longer trend is still up, and sells on the bounce. Works best in sideways markets.': '긴 추세는 아직 상승인데 짧게 급락했을 때 사고, 반등하면 팝니다. 횡보장에서 가장 잘 맞습니다.',
+    'Picks for itself: Trend following when the market is trending, Buy the dip when it is moving sideways.': '스스로 고릅니다: 추세가 있을 때는 추세 추종, 횡보할 때는 눌림목 매수.',
+    'How far your account is below the highest value it has reached.': '계좌가 지금까지의 최고치보다 얼마나 낮은지입니다.',
+    'How much you would lose in total if every open position hit its stop-loss at the same time.': '보유 중인 모든 종목이 동시에 손절가에 닿으면 잃게 되는 총액입니다.',
+    'How much of your account is in US dollars (US stocks and dollar crypto), so the won–dollar rate changes its value.': '계좌 중 달러로 된 비중(미국 주식, 달러 암호화폐)입니다. 원·달러 환율에 따라 가치가 바뀝니다.',
+    'How much of your profit or loss came only from the won–dollar exchange rate moving.': '손익 중 원·달러 환율 변동만으로 생긴 부분입니다.',
+    'Money won divided by money lost. Above 1 means winning overall; 1.5 or more is good.': '번 돈을 잃은 돈으로 나눈 값입니다. 1보다 크면 전체적으로 이익이고, 1.5 이상이면 좋습니다.',
+    'The biggest fall from a high point to a low point along the way.': '도중에 고점에서 저점까지 가장 크게 떨어진 폭입니다.',
+    'How the strategy did on recent prices it was NOT tuned on, compared with simply buying and holding the same amount.': '전략을 맞추는 데 쓰지 않은 최근 가격에서의 성과를, 같은 금액을 그냥 사서 보유한 경우와 비교한 것입니다.',
+    'One bar on a price chart: the prices for one period (one hour, or one day).': '가격 차트의 막대 하나로, 한 기간(1시간 또는 하루)의 가격입니다.',
+    'profit factor': '손익비', 'worst drop': '최대 낙폭', 'on new data': '새 데이터 기준',
+    'TradeBot app on Android': '안드로이드 TradeBot 앱', 'Unknown device': '알 수 없는 기기', 'Android phone': '안드로이드 휴대폰', 'Windows PC': '윈도우 PC', 'Browser': '브라우저', 'TradeBot Windows app': 'TradeBot 윈도우 앱',
+    // market conditions in plain words
+    'The VIX measures how nervous US stock investors are. Above about 30 means fear. It affects US and Korean stock buys.': 'VIX는 미국 주식 투자자들이 얼마나 불안한지를 나타냅니다. 약 30을 넘으면 공포 상태입니다. 미국·한국 주식 매수에 적용됩니다.',
+    'Stock markets are calm.': '주식 시장이 안정적입니다.', 'Stock markets are nervous: stock buys are half size.': '주식 시장이 불안합니다: 주식 매수를 절반 규모로 합니다.',
+    'Stock markets are in panic: no new stock buys.': '주식 시장이 공포 상태입니다: 주식을 새로 매수하지 않습니다.',
+    'Big US announcements (Fed interest-rate decisions, inflation and jobs reports) can swing every market sharply on the day.': '미국의 큰 발표(연준 금리 결정, 물가·고용 지표)는 그날 모든 시장을 크게 흔들 수 있습니다.',
+    'No big US announcement today.': '오늘은 미국의 큰 발표가 없습니다.', 'Big US announcement today: no new buys until it has passed.': '오늘 미국의 큰 발표가 있습니다: 지나갈 때까지 새로 매수하지 않습니다.',
+    'Money moving in or out of US Bitcoin funds. Large outflows often come before crypto prices fall.': '미국 비트코인 펀드로 들어오고 나가는 돈입니다. 큰 유출은 흔히 암호화폐 하락에 앞서 나타납니다.',
+    'Money is flowing into Bitcoin funds normally.': '비트코인 펀드 자금 흐름이 정상입니다.', 'Big investors are pulling money out of Bitcoin funds: no new crypto buys.': '큰 투자자들이 비트코인 펀드에서 돈을 빼고 있습니다: 암호화폐를 새로 매수하지 않습니다.',
+    'What crypto traders pay to bet on rising prices. When it is high, too many people are betting the same way and a sudden drop gets more likely.': '암호화폐 트레이더가 상승에 베팅하려고 내는 비용입니다. 높으면 너무 많은 사람이 같은 방향에 베팅한 것이라 급락 가능성이 커집니다.',
+    'Crypto traders are not over-betting on a rise.': '암호화폐 트레이더들이 상승에 과하게 베팅하지 않았습니다.', 'Too many crypto traders are betting on a rise: no new crypto buys.': '너무 많은 암호화폐 트레이더가 상승에 베팅했습니다: 암호화폐를 새로 매수하지 않습니다.',
+    "Compares Bitcoin's price on Coinbase (where US investors buy) with the rest of the world. A discount means US investors are selling.": '코인베이스(미국 투자자들이 사는 곳)의 비트코인 가격을 세계 가격과 비교합니다. 더 싸면 미국 투자자들이 팔고 있다는 뜻입니다.',
+    'US crypto buyers look normal.': '미국 암호화폐 매수세가 정상입니다.', 'US investors are selling crypto: no new crypto buys.': '미국 투자자들이 암호화폐를 팔고 있습니다: 암호화폐를 새로 매수하지 않습니다.',
+    'Compares crypto prices in Korea (Upbit) with the rest of the world. A big premium means the Korean market is overheated.': '한국(업비트)의 암호화폐 가격을 세계 가격과 비교합니다. 프리미엄이 크면 한국 시장이 과열된 것입니다.',
+    'Korean crypto prices are in line with the world.': '한국 암호화폐 가격이 세계 가격과 비슷합니다.', 'Korean crypto prices are overheated: no new Upbit buys.': '한국 암호화폐 가격이 과열되었습니다: 업비트에서 새로 매수하지 않습니다.',
+    "A 0–100 score of the crypto market's mood. Extreme greed often comes before a fall.": '암호화폐 시장 분위기를 0~100으로 나타낸 점수입니다. 극단적 탐욕은 흔히 하락에 앞서 나타납니다.',
+    'The crypto mood is normal.': '암호화폐 시장 분위기가 정상입니다.', 'The crypto market is extremely greedy: no new crypto buys.': '암호화폐 시장이 극단적 탐욕 상태입니다: 암호화폐를 새로 매수하지 않습니다.',
+    "Couldn't get this data right now, so this check is skipped.": '지금은 이 데이터를 가져올 수 없어 이 점검을 건너뜁니다.',
+    'Tap a line to see what it measures.': '항목을 누르면 무엇을 측정하는지 볼 수 있습니다.', 'Reading:': '측정값:',
     'Overview': '개요', 'Journal': '일지', 'Signals': '신호', 'Insights': '분석', 'Settings': '설정',
   };
 
@@ -210,6 +248,8 @@
     [/^no event today$/, () => '오늘 일정 없음'],
     [/^today (\d+) buys?, (\d+) sells?$/, m => `오늘 매수 ${m[1]}건, 매도 ${m[2]}건`],
     [/^(\d+) open positions?$/, m => `보유 종목 ${m[1]}개`],
+    [/^(.+) vs just holding (.+)$/, m => `${tr(m[1])} vs 단순 보유 ${m[2]}`],
+    [/^(Chrome|Edge|Firefox|Safari|Opera|Samsung Internet|Browser) on (Windows|Android|iPhone|Mac|Linux)$/, m => `${m[2] === 'Android' ? '안드로이드' : m[2] === 'Windows' ? '윈도우' : m[2]}의 ${m[1] === 'Browser' ? '브라우저' : m[1]}`],
     [/^(\d+) suggestions?$/, m => `제안 ${m[1]}개`],
     [/^The last check hit a problem: (.+)$/, m => '마지막 확인 중 문제 발생: ' + m[1]],
     [/^Broker check found (\d+) mismatch\(es\) with your holdings$/, m => `브로커 대조에서 보유 내역 불일치 ${m[1]}건 발견`],
@@ -233,6 +273,7 @@
     if (Object.prototype.hasOwnProperty.call(KO, t)) return KO[t];
     for (const [re, fn] of PATTERNS) { const m = t.match(re); if (m) return fn(m); }
     if (t.endsWith(' ·')) return tr(t.slice(0, -2)) + ' ·';
+    if (t.startsWith('· ')) return '· ' + tr(t.slice(2));
     if (t.includes(' · ')) {
       const parts = t.split(' · ');
       const out = parts.map(p => { const q = p.trim(); return q ? p.replace(q, tr(q)) : p; });
