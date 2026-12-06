@@ -47,7 +47,7 @@
   .okitem{display:flex;align-items:center;gap:10px;margin-top:10px;padding:9px 10px;border-radius:10px;background:#0d1117;border-left:3px solid var(--mut);font-size:14px}
   .okitem.bad{border-left-color:var(--dn)} .okitem.act{border-left-color:var(--warn)} .okitem.info{font-size:13px;color:var(--mut)}
   .okitem span{flex:1} .okitem button{flex:none}
-  details.grp{margin-bottom:12px}
+  details.grp{margin-bottom:0}
   details.grp>summary{list-style:none;cursor:pointer;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;display:flex;align-items:center;gap:10px}
   details.grp>summary::-webkit-details-marker{display:none}
   details.grp>summary::after{content:'›';margin-left:auto;color:var(--mut);font-size:22px;line-height:1;transition:transform .15s}
@@ -73,6 +73,13 @@
   .lang{font-size:12px;padding:4px 9px;border-radius:99px;font-weight:600}
   .langrow{display:flex;justify-content:flex-end}
   @media (min-width:760px){ main,header{max-width:720px;margin-left:auto;margin-right:auto} nav{justify-content:center} nav button{max-width:144px} }
+  /* Wide screens (PC browser, Windows app): two columns side by side. Phones keep one column in the same order. */
+  .cols,.col{display:flex;flex-direction:column;gap:12px;min-width:0}
+  @media (min-width:980px){
+    main,header{max-width:1280px}
+    .cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;align-items:start}
+    #t-settings>button{max-width:420px}
+  }
 </style>
 </head>
 <body>
@@ -91,6 +98,7 @@
 <main>
   <!-- OVERVIEW -->
   <section class="tab on" id="t-home">
+    <div class="cols"><div class="col">
     <div class="card" id="okCard">
       <div class="okhead"><span class="okicon" id="okIcon"></span><div><div class="oktitle" id="okTitle">—</div><div class="sub" id="okSub"></div></div></div>
       <div id="okItems"></div></div>
@@ -117,33 +125,41 @@
         <div class="err" id="killMsg"></div>
       </div>
     </div>
-    <div class="card"><h2><span>Market conditions</span><span id="wknd"></span></h2><div id="conds"></div></div>
     <div class="card"><h2><span>Open positions</span><span id="npos"></span></h2><div id="positions"></div></div>
+    </div><div class="col">
+    <div class="card"><h2><span>Market conditions</span><span id="wknd"></span></h2><div id="conds"></div></div>
     <div class="card" id="ltCard" style="display:none"><h2><span>Long-term holdings</span></h2><div id="lt"></div></div>
     <div class="card"><h2><span>Watchlist</span><span id="regime"></span></h2><div id="watch"></div></div>
+    </div></div>
   </section>
 
   <!-- JOURNAL -->
-  <section class="tab" id="t-trades"><div class="card"><h2><span>Trade journal</span><span class="mut">tap a trade for its chart</span></h2><div id="journal"></div></div>
-    <div class="card"><h2>All orders</h2><div id="trades"></div></div></section>
+  <section class="tab" id="t-trades"><div class="cols"><div class="col"><div class="card"><h2><span>Trade journal</span><span class="mut">tap a trade for its chart</span></h2><div id="journal"></div></div>
+    </div><div class="col">
+    <div class="card"><h2>All orders</h2><div id="trades"></div></div>
+    </div></div>
+  </section>
 
   <!-- SIGNALS -->
   <section class="tab" id="t-signals"><div class="card"><h2>Signals &amp; decisions</h2><div id="signals"></div></div></section>
 
   <!-- INSIGHTS -->
   <section class="tab" id="t-insights">
+    <div class="cols"><div class="col">
     <div class="card"><h2>Ask Claude about your bot</h2>
       <input id="askQ" placeholder="e.g. Why did you buy NVDA? What's my worst symbol this month?">
       <button class="primary" style="width:100%" onclick="askClaude()">Ask</button>
       <div id="askA" data-notr style="white-space:pre-wrap;font-size:14px;margin-top:10px"></div></div>
     <div class="card"><h2><span>Claude's weekly review</span><button class="small" onclick="reviewNow()">Write one now</button></h2><div id="review" data-notr style="white-space:pre-wrap;font-size:14px"></div></div>
     <div class="card"><h2>Worst-case outlook</h2><div id="mc"></div></div>
+    </div><div class="col">
     <div class="card" id="cmpCard" style="display:none"><h2><span>Side-by-side paper accounts</span><span>swing-trade P&amp;L</span></h2><div id="cmp"></div></div>
     <div class="card"><h2>Are the filters earning their keep?</h2>
       <p class="mut" style="font-size:13px;margin-bottom:8px">Every blocked setup is followed as if it had been taken. Results in R (1R = the amount a trade risks).</p>
       <div id="shadow"></div></div>
     <div class="card"><h2>Execution quality</h2><div class="grid2" id="exec"></div></div>
     <div class="card"><h2><span>Monthly strategy re-test</span><button class="small" onclick="retestNow()">Run now</button></h2><div id="retest"></div><div class="ok" id="retestMsg"></div></div>
+    </div></div>
   </section>
 
   <!-- SETTINGS -->
@@ -151,6 +167,7 @@
     <div class="card" id="updCard" style="display:none"><h2>Updates</h2>
       <div class="sub">Running now: <span id="updLive" data-notr></span></div>
       <div id="updBody"></div><div class="sub" id="updMsg" style="margin-top:6px"></div></div>
+    <div class="cols"><div class="col">
     <details class="grp" id="g-trading"><summary><div><b>Trading</b><div class="sub">Risk limits, filters, watchlist</div></div></summary>
     <div class="card" id="riskCard"><h2><span>Risk limits</span><span id="saveMsg"></span></h2><div id="riskForm"></div>
       <div class="switch"><span>Market-regime filter</span><input type="checkbox" id="sw_regime"></div>
@@ -171,6 +188,7 @@
       </details>
       <div class="err" id="symErr"></div></div>
     </details>
+    </div><div class="col">
     <details class="grp" id="g-alerts"><summary><div><b>Alerts &amp; safety</b><div class="sub">Alerts, broker check, backups</div></div></summary>
     <div class="card" id="alertCard"><h2>Alerts &amp; checks</h2>
       <div class="grid2" id="alertInfo"></div>
@@ -228,6 +246,7 @@
       <div class="btns" style="margin-top:8px"><select id="taxYear"></select><button onclick="exportTax()">Download CSV</button></div>
       <div id="taxReview" style="margin-top:10px"></div></div>
     </details>
+    </div></div>
     <button onclick="logout()">Sign out this device</button>
   </section>
 </main>
