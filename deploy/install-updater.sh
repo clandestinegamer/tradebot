@@ -2,7 +2,9 @@
 # One-time setup for automatic updates. Run as root from a fresh git clone of the repo:
 #   - moves .env and data/ over from the existing /root/tradebot install (if there is one),
 #   - puts this checkout at /root/tradebot and starts the bot from it,
-#   - installs a timer that runs deploy/update.sh every 5 minutes.
+#   - installs a timer that runs deploy/update.sh every 5 minutes, and a watcher that runs it
+#     right away when you press Approve or Undo in the dashboard (Settings → Updates).
+# Safe to run again; it just refreshes these settings.
 # Needs the GitHub token saved in /root/.tradebot-github-token (read-only access to the repo).
 set -euo pipefail
 NEW=$(cd "$(dirname "$0")/.." && pwd)
@@ -50,10 +52,22 @@ OnUnitActiveSec=5min
 WantedBy=timers.target
 UNIT
 
+cat > /etc/systemd/system/tradebot-update.path <<UNIT
+[Unit]
+Description=Run the TradeBot update right away when Approve/Undo is pressed
+
+[Path]
+PathChanged=$LIVE/data/deploy-request.json
+Unit=tradebot-update.service
+
+[Install]
+WantedBy=paths.target
+UNIT
+
 systemctl daemon-reload
 echo "Starting the bot…"
 docker compose up -d --build
-systemctl enable --now tradebot-update.timer
+systemctl enable --now tradebot-update.timer tradebot-update.path
 systemctl start tradebot-update.service || true
 echo
 echo "Automatic updates are on. See what they did with:  journalctl -u tradebot-update -n 30"

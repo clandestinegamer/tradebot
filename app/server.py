@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import hmac
 import logging
 import os
@@ -72,6 +73,10 @@ class LoginBody(BaseModel):
 
 class KillBody(BaseModel):
     confirm: str
+
+
+class ApproveBody(BaseModel):
+    commit: str
 
 
 class CodeBody(BaseModel):
@@ -221,9 +226,56 @@ def build_app(cfg: Config | None = None, engine: Engine | None = None, run_loop:
     # ── dashboard version: open pages check this and reload themselves after an update ──
     build = hashlib.sha256(b"".join(f.read_bytes() for f in sorted(DASH.iterdir()) if f.is_file())).hexdigest()[:12]
 
+    preview_mode = os.environ.get("TRADEBOT_PREVIEW") == "1"
+
     @app.get("/api/build", include_in_schema=False)
     def dash_build():
-        return JSONResponse({"build": build}, headers={"Cache-Control": "no-store"})
+        return JSONResponse({"build": build, "preview": preview_mode}, headers={"Cache-Control": "no-store"})
+
+    # ── updates: preview first, then Approve / Undo (carried out by deploy/update.sh on the server) ──
+    data_dir = None if str(store.path) == ":memory:" else Path(store.path).resolve().parent
+
+    def deploy_status() -> dict:
+        if preview_mode or not data_dir:
+            raise HTTPException(404, "updates are managed from your live dashboard")
+        try:
+            st = json.loads((data_dir / "deploy-status.json").read_text())
+        except (OSError, ValueError):
+            st = {}
+        st["pending"] = None
+        try:
+            st["pending"] = json.loads((data_dir / "deploy-request.json").read_text())
+        except (OSError, ValueError):
+            pass
+        return st
+
+    def deploy_request(req: dict):
+        (data_dir / "deploy-request.json").write_text(json.dumps(req))   # the server's watcher picks this up
+        store.event(f"update requested from the dashboard: {req['action']}")
+
+    @app.get("/api/deploy", dependencies=[Depends(auth)])
+    def deploy_info():
+        return deploy_status()
+
+    @app.post("/api/deploy/approve", dependencies=[Depends(auth)])
+    def deploy_approve(body: ApproveBody):
+        st = deploy_status()
+        if st["pending"]:
+            raise HTTPException(409, "an update is already in progress")
+        if not any(w.get("sha") == body.commit for w in st.get("waiting", [])):
+            raise HTTPException(400, "that version isn't waiting in preview")
+        deploy_request({"action": "approve", "commit": body.commit})
+        return {"ok": True}
+
+    @app.post("/api/deploy/undo", dependencies=[Depends(auth)])
+    def deploy_undo():
+        st = deploy_status()
+        if st["pending"]:
+            raise HTTPException(409, "an update is already in progress")
+        if not st.get("previous"):
+            raise HTTPException(400, "nothing to undo")
+        deploy_request({"action": "undo"})
+        return {"ok": True}
 
     @app.get("/healthz", include_in_schema=False)
     def healthz():

@@ -39,6 +39,8 @@
   nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:#0d1117ee;backdrop-filter:blur(8px);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
   nav button{flex:1;background:none;border:0;border-radius:0;color:var(--mut);padding:14px 2px;font-size:12.5px}
   nav button.on{color:var(--acc)}
+  nav button.dotted::after{content:' ●';color:var(--warn);font-size:9px;vertical-align:top}
+  .previewbar{position:sticky;top:0;z-index:50;background:var(--warn);color:#1b1300;font-size:13px;font-weight:600;text-align:center;padding:7px 10px}
   .tab{display:none} .tab.on{display:flex;flex-direction:column;gap:12px}
   #login{max-width:380px;margin:16vh auto 0;padding:0 16px;display:none}
   input,select{font:inherit;width:100%;padding:11px;border-radius:10px;border:1px solid var(--line);background:#0d1117;color:var(--txt);margin:6px 0}
@@ -128,6 +130,9 @@
 
   <!-- SETTINGS -->
   <section class="tab" id="t-settings">
+    <div class="card" id="updCard" style="display:none"><h2>Updates</h2>
+      <div class="sub">Running now: <span id="updLive" data-notr></span></div>
+      <div id="updBody"></div><div class="sub" id="updMsg" style="margin-top:6px"></div></div>
     <div class="card"><h2><span>Risk limits</span><span id="saveMsg"></span></h2><div id="riskForm"></div>
       <div class="switch"><span>Market-regime filter</span><input type="checkbox" id="sw_regime"></div>
       <div class="switch"><span>Claude reviews buys</span><input type="checkbox" id="sw_ai"></div>
@@ -346,6 +351,7 @@ async function renderInsights() {
 }
 
 async function renderSettings() {
+  renderUpdates();
   SET = await api('/api/settings');
   const labels = {max_position_pct: ['Max per position', '% of equity'], risk_per_trade_pct: ['Risk per trade', '% lost if the stop hits'],
     max_open_positions: ['Max open positions', ''], daily_loss_limit_pct: ['Daily loss stop', '% — no new buys after'],
@@ -501,12 +507,61 @@ let timer = null;
 function start() { $('login').style.display = 'none'; $('app').style.display = 'block'; load(true); clearInterval(timer); timer = setInterval(() => { if (document.querySelector('nav button.on').dataset.t !== 'settings') load(); }, 10000); }
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
 
+// Updates: new versions go to the preview copy first; you approve them (or undo) here.
+async function renderUpdates() {
+  const card = $('updCard'), navBtn = document.querySelector('nav button[data-t=settings]');
+  let d;
+  try { d = await api('/api/deploy'); } catch (e) { card.style.display = 'none'; return; }
+  if (!d.live) { card.style.display = 'none'; return; }          // this server isn't set up for previews yet
+  card.style.display = '';
+  const w = d.waiting || [];
+  navBtn.classList.toggle('dotted', w.length > 0 && !d.pending);
+  $('updLive').innerHTML = `${esc(d.live.subject)} <span class="mut">(${when(d.live.date)})</span>`;
+  let h = '';
+  if (d.pending) {
+    h = `<div class="sub warn" style="margin-top:8px">${d.pending.action === 'undo' ? 'Going back to the previous version…' : 'Installing the approved update…'} Your bot restarts in about a minute.</div>`;
+    setTimeout(renderUpdates, 5000);
+  } else if (w.length) {
+    h = `<div class="sub" style="margin-top:8px"><b>${w.length} ${w.length === 1 ? 'change' : 'changes'} waiting in preview:</b></div>` +
+      `<div data-notr>${w.map(c => `<div class="sub">• ${esc(c.subject)}</div>`).join('')}</div>` +
+      `<div class="btns" style="margin-top:8px">${d.preview_url ? `<a href="${esc(d.preview_url)}" target="_blank" rel="noopener"><button class="small">Open preview</button></a>` : ''}` +
+      `<button class="small primary" onclick="approveUpdate()">Approve — put it live</button></div>` +
+      `<div class="sub" style="font-size:12px;margin-top:6px">The preview is a test copy with fake prices and its own empty account. Log in there with your normal password.</div>`;
+  } else {
+    h = '<div class="sub" style="margin-top:8px">Nothing waiting: your bot has the newest tested version.</div>';
+  }
+  if (d.previous && !d.pending) h += `<div class="btns" style="margin-top:10px"><button class="small danger" onclick="undoUpdate()">Undo last update</button></div>` +
+    `<div class="sub" style="font-size:12px">Goes back to: <span data-notr>${esc(d.previous.subject)}</span></div>`;
+  $('updBody').innerHTML = h;
+  $('updMsg').innerHTML = d.message && !d.pending ? `<span class="mut" data-notr>${esc(d.message)}</span>` : '';
+}
+async function approveUpdate() {
+  const w = (await api('/api/deploy')).waiting || [];
+  if (!w.length || !confirm('Put the preview version on your real bot? It restarts in about a minute.')) return;
+  try { await post('/api/deploy/approve', {commit: w[0].sha}); } catch (e) { $('updMsg').textContent = e.message; return; }
+  renderUpdates();
+}
+async function undoUpdate() {
+  if (!confirm('Go back to the previous version of your bot? It restarts in about a minute.')) return;
+  try { await post('/api/deploy/undo'); } catch (e) { $('updMsg').textContent = e.message; return; }
+  renderUpdates();
+}
+
 // Hot fixes: when the server is updated, open pages reload themselves to get the new version
 // (checked every minute and whenever the app comes back to the screen). It waits while you're typing.
 let BUILD = null;
 async function checkBuild() {
   let b;
-  try { b = (await (await fetch('/api/build', {cache: 'no-store'})).json()).build; } catch (e) { return; }
+  try {
+    const j = await (await fetch('/api/build', {cache: 'no-store'})).json();
+    b = j.build;
+    if (j.preview && !document.querySelector('.previewbar')) {
+      const bar = document.createElement('div'); bar.className = 'previewbar';
+      bar.textContent = 'PREVIEW — a test copy with fake prices. Nothing here affects your real bot.';
+      document.body.prepend(bar);
+    }
+  } catch (e) { return; }
+  if (SID) renderUpdates();
   if (!BUILD) { BUILD = b; return; }
   if (b === BUILD) return;
   const a = document.activeElement;

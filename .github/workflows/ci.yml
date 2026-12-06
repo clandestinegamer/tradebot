@@ -1,7 +1,8 @@
 # Every push to main:
 #   1. runs the test suite;
-#   2. if the tests pass, moves the `release` branch to this commit. Your server's
-#      auto-updater only ever installs code from `release`, so a broken commit never reaches it;
+#   2. if the tests pass, moves the `staging` branch to this commit. Your server puts `staging`
+#      on the preview (test) copy of the bot; your real bot only changes when you press Approve
+#      in Settings → Updates. A commit that fails the tests never reaches either;
 #   3. builds the Android app and publishes it (plus version.json) as the "Android app" release,
 #      and the Windows app installer as the "Windows app" release.
 #      Your server copies those to /app/, and the apps update themselves from there.
@@ -36,8 +37,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Move the release branch to this commit
-        run: git push --force origin HEAD:refs/heads/release
+      - name: Move the staging branch to this commit (the server's preview copy follows it)
+        run: git push --force origin HEAD:refs/heads/staging
 
   android:
     needs: test

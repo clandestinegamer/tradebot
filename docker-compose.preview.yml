@@ -1,0 +1,21 @@
+# The preview (test) copy of the bot, at https://preview.<your domain>. deploy/update.sh runs it with:
+#   docker compose -p tradebot-preview -f docker-compose.preview.yml up -d --build
+# It uses fake prices (config.demo.toml), its own database in this checkout's data/, and none of
+# your keys: .env.preview holds only the dashboard password, so you log in the same way.
+services:
+  preview:                  # also its network name; the live web server forwards preview.<domain> here
+    build: .
+    restart: unless-stopped
+    env_file: .env.preview
+    environment:
+      - TRADEBOT_CONFIG=config.demo.toml
+      - TRADEBOT_PREVIEW=1
+    volumes:
+      - ./data:/app/data
+    expose:
+      - "8000"
+
+networks:
+  default:                  # join the live setup's network so its web server can reach this copy
+    name: tradebot_default
+    external: true

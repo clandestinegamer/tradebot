@@ -139,9 +139,11 @@ Point your domain's DNS A-record at the server. Caddy then gets an HTTPS certifi
 Once set up, you never redownload anything:
 
 1. A change is pushed to `main`. GitHub runs the tests.
-2. **Only if they pass**, the `release` branch moves to that commit and a new app build is published.
-3. Every 5 minutes your server (`deploy/update.sh`, run by a systemd timer) pulls `release`, rebuilds the bot if anything changed, and copies the newest app to `data/app/`. `.env`, `data/` and your database are never touched. Settings you change in the dashboard live in the database, so they survive updates; hand edits to `config.toml` do not, so make changes through the dashboard or in git.
-4. The phone app checks your server when it opens (and from **Settings → Android app → Check for updates**), downloads the update in the background, checks its SHA-256, and installs it the next time you leave the app. The very first self-update asks you to tap **Update** once; after that Android lets it update silently (Android 12+). Android itself rejects any update not signed with the app's key.
+2. **Only if they pass**, the `staging` branch moves to that commit and new app builds are published.
+3. Within 5 minutes your server (`deploy/update.sh`, run by a systemd timer) puts that version on the **preview copy** of the bot at `https://preview.<your domain>`. It's a test copy with fake prices, its own empty account and none of your keys; log in with your normal dashboard password. A yellow **PREVIEW** bar is shown at the top.
+4. Your real bot does **not** change yet. **Settings → Updates** (a dot appears on Settings) lists what's waiting. Look at the preview, then press **Approve — put it live**; the server switches within about a minute. **Undo last update** goes back one version at a time. `.env`, `data/` and your database are never touched. Settings you change in the dashboard live in the database, so they survive updates; hand edits to `config.toml` do not, so make changes through the dashboard or in git.
+5. Open dashboards reload themselves after the switch.
+6. The phone app checks your server when it opens (and from **Settings → Android app → Check for updates**), downloads the update in the background, checks its SHA-256, and installs it the next time you leave the app. The very first self-update asks you to tap **Update** once; after that Android lets it update silently (Android 12+). Android itself rejects any update not signed with the app's key.
 
 The dashboard itself is served by the bot, so dashboard changes appear as soon as the server updates.
 

@@ -2,3 +2,9 @@
 	encode gzip
 	reverse_proxy bot:8000
 }
+
+# The preview (test) copy of the bot. See docker-compose.preview.yml.
+preview.{$DOMAIN} {
+	encode gzip
+	reverse_proxy preview:8000
+}
