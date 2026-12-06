@@ -24,7 +24,7 @@ from .brokers.etrade import ETradeClient, ETradeError
 from .brokers.kis import KISClient
 from .brokers.upbit import UpbitClient
 from .config import EDITABLE_RISK, Config, load_config, symbols_to_dicts
-from .engine import Engine, Runner, is_crypto_weekend
+from .engine import Engine, Runner, day_start_utc, is_crypto_weekend
 from .execution import LiveExecutor, PaperExecutor
 from .fx import FXRates
 from .market import MarketData
@@ -351,6 +351,67 @@ def build_app(cfg: Config | None = None, engine: Engine | None = None, run_loop:
         return {"ok": True}
 
     # ── status ──
+    def waiting_updates() -> int:
+        if preview_mode or not data_dir:
+            return 0
+        try:
+            return len(json.loads((data_dir / "deploy-status.json").read_text()).get("waiting", []))
+        except (OSError, ValueError):
+            return 0
+
+    def health_summary(day_pnl: float, buys_today: int, open_positions: int) -> dict:
+        """The "Is everything OK?" card: what's wrong (bad), what needs you (act), and tips (info).
+        Each item can point to the Settings card that fixes it ("go")."""
+        e, c, items = engine, engine.cfg, []
+
+        def add(level, text, go=None):
+            items.append({"level": level, "text": text, "go": go})
+
+        age = None
+        if e.last_tick:
+            age = (datetime.now(timezone.utc) - datetime.fromisoformat(e.last_tick)).total_seconds()
+        if age is None or age > c.loop_seconds * 3 + 60:
+            add("bad", "The bot hasn't checked the markets for a while" if age else "The bot hasn't checked the markets yet")
+        if e.last_error:
+            add("bad", "The last check hit a problem: " + str(e.last_error)[:160])
+        rec = store.get("reconcile_result") or {}
+        if rec.get("problems"):
+            add("bad", f"Broker check found {len(rec['problems'])} mismatch(es) with your holdings", "alertCard")
+        if store.get("killed", False):
+            add("act", "Kill switch was used: the bot is paused. Press Resume when you're ready", "controls")
+        elif e.paused:
+            add("act", "Paused: no new trades until you press Resume", "controls")
+        if day_pnl <= -abs(c.risk.daily_loss_limit_pct):
+            add("act", f"Daily loss limit reached ({day_pnl:.1f}%): no new buys today")
+        elif buys_today >= c.risk.max_trades_per_day:
+            add("info", f"Daily buy limit reached ({buys_today}): no new buys today")
+        n = waiting_updates()
+        if n:
+            add("act", f"{n} update(s) waiting for your approval", "updCard")
+        et = etrade_payload()
+        if et.get("used") and c.is_live and et.get("configured") and not et.get("connected"):
+            add("act", "Log in to E*TRADE today", "etCard")
+        if c.ai.enabled and not e.ai.active:
+            add("act", "Claude review is on, but no Anthropic key is saved on the server", "riskCard")
+        if any(s.enabled and e.paused_reason(s) == "KIS keys not set" for s in c.symbols):
+            add("info", "Korean stock symbols are waiting for KIS keys", "symCard")
+        b = store.get("backup_last")
+        if b and b.get("ts"):
+            try:
+                days = (datetime.now(timezone.utc) - datetime.fromisoformat(b["ts"])).days
+                if days >= 2:
+                    add("act", f"Last backup was {days} days ago", "backupCard")
+            except ValueError:
+                pass
+        if not (e.notifier.channels if e.notifier else []):
+            add("info", "No alerts set up: you only hear about problems when you open the app", "alertCard")
+        if not totp:
+            add("info", "2-step login is off", "devCard")
+        sells = sum(1 for t in store.trades_since(day_start_utc()) if t["side"] == "SELL")
+        worst = "bad" if any(i["level"] == "bad" for i in items) else "act" if any(i["level"] == "act" for i in items) else "ok"
+        return {"overall": worst, "items": items, "seconds_since_check": None if age is None else round(age),
+                "paused": e.paused, "buys_today": buys_today, "sells_today": sells, "open_positions": open_positions}
+
     @app.get("/api/status", dependencies=[Depends(auth)])
     def status():
         e = engine
@@ -371,7 +432,9 @@ def build_app(cfg: Config | None = None, engine: Engine | None = None, run_loop:
                               "pnl_krw": p.qty * (px - p.avg_price) * fx,
                               "pnl_pct": (px / p.avg_price - 1) * 100 if p.avg_price else 0})
         recent = [t for t in store.trades(50) if t.get("slippage_pct") is not None]
+        health = health_summary(day_pnl, trades_today, len(positions))
         return {
+            "health": health,
             "mode": c.trading_mode, "data_source": c.data_source, "kis_env": c.secrets.kis_env,
             "paused": e.paused, "ai_active": e.ai.active, "ai_enabled": c.ai.enabled,
             "equity_krw": equity, "cash_krw": cash, "day_pnl_pct": day_pnl, "trades_today": trades_today,

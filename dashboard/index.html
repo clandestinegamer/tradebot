@@ -40,6 +40,21 @@
   nav button{flex:1;background:none;border:0;border-radius:0;color:var(--mut);padding:14px 2px;font-size:12.5px}
   nav button.on{color:var(--acc)}
   nav button.dotted::after{content:' ●';color:var(--warn);font-size:9px;vertical-align:top}
+  .okhead{display:flex;align-items:center;gap:12px}
+  .okicon{flex:none;width:34px;height:34px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:17px;color:#0d1117;background:var(--mut)}
+  .okicon.ok{background:var(--up)} .okicon.act{background:var(--warn)} .okicon.bad{background:var(--dn);color:#fff}
+  .oktitle{font-size:17px;font-weight:700}
+  .okitem{display:flex;align-items:center;gap:10px;margin-top:10px;padding:9px 10px;border-radius:10px;background:#0d1117;border-left:3px solid var(--mut);font-size:14px}
+  .okitem.bad{border-left-color:var(--dn)} .okitem.act{border-left-color:var(--warn)} .okitem.info{font-size:13px;color:var(--mut)}
+  .okitem span{flex:1} .okitem button{flex:none}
+  details.grp{margin-bottom:12px}
+  details.grp>summary{list-style:none;cursor:pointer;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;display:flex;align-items:center;gap:10px}
+  details.grp>summary::-webkit-details-marker{display:none}
+  details.grp>summary::after{content:'›';margin-left:auto;color:var(--mut);font-size:22px;line-height:1;transition:transform .15s}
+  details.grp[open]>summary::after{transform:rotate(90deg)}
+  details.grp>summary b{font-size:15px} details.grp>summary .sub{font-size:12.5px;color:var(--mut)}
+  details.grp[open]>summary{margin-bottom:12px;border-color:var(--acc)}
+  .grp-danger{border-color:#5a2a2d!important}
   .previewbar{position:sticky;top:0;z-index:50;background:var(--warn);color:#1b1300;font-size:13px;font-weight:600;text-align:center;padding:7px 10px}
   .tab{display:none} .tab.on{display:flex;flex-direction:column;gap:12px}
   #login{max-width:380px;margin:16vh auto 0;padding:0 16px;display:none}
@@ -76,6 +91,9 @@
 <main>
   <!-- OVERVIEW -->
   <section class="tab on" id="t-home">
+    <div class="card" id="okCard">
+      <div class="okhead"><span class="okicon" id="okIcon"></span><div><div class="oktitle" id="okTitle">—</div><div class="sub" id="okSub"></div></div></div>
+      <div id="okItems"></div></div>
     <div class="card">
       <h2><span>Equity</span><span id="tick"></span></h2>
       <div class="big" id="equity">—</div>
@@ -85,7 +103,7 @@
       <div class="err" id="lastErr"></div>
       <div class="err" id="etBanner"></div>
     </div>
-    <div class="card">
+    <div class="card" id="controlsCard">
       <h2><span>Controls</span><span id="ai"></span></h2>
       <div class="btns">
         <button id="pauseBtn" onclick="togglePause()">Pause</button>
@@ -133,14 +151,15 @@
     <div class="card" id="updCard" style="display:none"><h2>Updates</h2>
       <div class="sub">Running now: <span id="updLive" data-notr></span></div>
       <div id="updBody"></div><div class="sub" id="updMsg" style="margin-top:6px"></div></div>
-    <div class="card"><h2><span>Risk limits</span><span id="saveMsg"></span></h2><div id="riskForm"></div>
+    <details class="grp" id="g-trading"><summary><div><b>Trading</b><div class="sub">Risk limits, filters, watchlist</div></div></summary>
+    <div class="card" id="riskCard"><h2><span>Risk limits</span><span id="saveMsg"></span></h2><div id="riskForm"></div>
       <div class="switch"><span>Market-regime filter</span><input type="checkbox" id="sw_regime"></div>
       <div class="switch"><span>Claude reviews buys</span><input type="checkbox" id="sw_ai"></div>
       <div class="switch"><span>Market-condition filters (VIX, Fed days, ETF flows…)</span><input type="checkbox" id="sw_sig"></div>
       <div class="switch"><span>Only buy the top-ranked symbols</span><input type="checkbox" id="sw_rank"></div>
       <button class="primary" style="width:100%;margin-top:8px" onclick="saveRisk()">Save risk settings</button>
       <div class="err" id="riskErr"></div></div>
-    <div class="card"><h2>Watchlist</h2><div id="symForm"></div>
+    <div class="card" id="symCard"><h2>Watchlist</h2><div id="symForm"></div>
       <details><summary>Add a symbol</summary>
         <input id="ns_symbol" placeholder="Symbol (e.g. SOLUSDT, 000660, MSFT)">
         <select id="ns_market"><option value="coinbase">Coinbase (crypto, USD — e.g. BTC-USD)</option><option value="etrade">E*TRADE (US stock)</option><option value="binance">Binance (crypto, USDT)</option><option value="upbit">Upbit (crypto, KRW)</option><option value="kis_kr">KRX (Korean stock)</option><option value="kis_us">US stock (KIS)</option></select>
@@ -151,38 +170,16 @@
         <button style="width:100%" onclick="addSymbol()">Add</button>
       </details>
       <div class="err" id="symErr"></div></div>
-    <div class="card"><h2>Alerts &amp; checks</h2>
+    </details>
+    <details class="grp" id="g-alerts"><summary><div><b>Alerts &amp; safety</b><div class="sub">Alerts, broker check, backups</div></div></summary>
+    <div class="card" id="alertCard"><h2>Alerts &amp; checks</h2>
       <div class="grid2" id="alertInfo"></div>
       <div class="btns" style="margin-top:10px"><button class="small" onclick="testAlert()">Send test alert</button><button class="small" onclick="reconcile()">Check positions vs broker</button></div>
       <div class="ok" id="alertMsg"></div></div>
-    <div class="card"><h2>Tax export</h2>
-      <p class="mut" style="font-size:13px">Closed trades with cost basis and gains in KRW and USD (exchange rate on each trade date). Have a tax professional review it.</p>
-      <div class="btns" style="margin-top:8px"><select id="taxYear"></select><button onclick="exportTax()">Download CSV</button></div>
-      <div id="taxReview" style="margin-top:10px"></div></div>
-    <div class="card"><h2>Backups</h2><p class="mut" style="font-size:13px">Nightly at 03:00 KST (last 14 kept; sent to Telegram if set up).</p>
+    <div class="card" id="backupCard"><h2>Backups</h2><p class="mut" style="font-size:13px">Nightly at 03:00 KST (last 14 kept; sent to Telegram if set up).</p>
       <button class="small" style="margin-top:8px" onclick="backupNow()">Back up now</button><div class="ok" id="backupMsg"></div></div>
-    <div class="card"><h2><span>Signed-in devices</span><span id="tfa"></span></h2><div id="sessions"></div>
-      <button class="small danger" style="margin-top:8px" onclick="revokeOthers()">Sign out all other devices</button></div>
-    <div class="card" id="appCard" style="display:none"><h2>Android app</h2>
-      <div class="item"><div class="top"><span>Server</span><span class="mut" id="appServer"></span></div></div>
-      <div class="item"><div class="top"><span>Fingerprint / PIN lock</span><button class="small" id="appLockBtn" onclick="toggleAppLock()"></button></div>
-        <div class="sub">Asks for your fingerprint or screen lock each time the app opens.</div></div>
-      <div class="item"><div class="top"><span>App version</span><span class="mut" id="appVer"></span></div>
-        <div class="sub">Updates download from your bot server and install by themselves when you leave the app.</div></div>
-      <div class="btns" style="margin-top:8px"><button class="small" id="appUpdBtn" onclick="TradeBotApp.checkForUpdate()">Check for updates</button>
-        <button class="small" onclick="TradeBotApp.changeServer()">Change server</button></div></div>
-    <div class="card" id="winCard" style="display:none"><h2>Windows app</h2>
-      <div id="winGet" style="display:none"><p class="mut" style="font-size:13px">Install TradeBot on this PC: it opens your dashboard in its own window, and updates itself from your bot server.</p>
-        <a href="/app/TradeBot-Setup.exe" download><button class="small primary" style="margin-top:8px">Download for Windows</button></a>
-        <p class="mut" style="font-size:12px;margin-top:6px">Uninstall it any time from Windows Settings → Apps → Installed apps.</p></div>
-      <div id="winIn" style="display:none">
-        <div class="item"><div class="top"><span>Server</span><span class="mut" id="winServer"></span></div></div>
-        <div class="item"><div class="top"><span>App version</span><span class="mut" id="winVer"></span></div>
-          <div class="sub">Updates download from your bot server; the app asks before installing one.</div></div>
-        <div class="btns" style="margin-top:8px"><button class="small" onclick="TradeBotDesktop.checkForUpdate()">Check for updates</button>
-          <button class="small" onclick="TradeBotDesktop.changeServer()">Change server</button></div></div></div>
-    <div class="card"><h2>Language</h2>
-      <div class="btns" data-notr><button class="small" id="lang_en" onclick="I18N.set('en')">English</button><button class="small" id="lang_ko" onclick="I18N.set('ko')">한국어</button></div></div>
+    </details>
+    <details class="grp" id="g-brokers"><summary><div><b>Brokers &amp; paper account</b><div class="sub">E*TRADE daily login, start the paper account over</div></div></summary>
     <div class="card" id="etCard" style="display:none"><h2><span>E*TRADE</span><span id="etState"></span></h2>
       <p class="mut" style="font-size:13px" id="etHelp">E*TRADE needs you to log in once a day (the connection ends every night at midnight New York time, 2 PM in Korea). Paper trading doesn't need it: it uses free delayed prices.</p>
       <div class="btns"><button class="small primary" id="etLoginBtn" onclick="etLogin()">Log in to E*TRADE</button>
@@ -198,6 +195,39 @@
       <input id="resetTxt" autocomplete="off" placeholder="RESET">
       <button class="small" style="margin-top:6px" onclick="paperReset()">Start paper account over</button>
       <div class="err" id="resetMsg"></div></div>
+    </details>
+    <details class="grp" id="g-apps"><summary><div><b>Apps &amp; language</b><div class="sub">Language, Windows app, Android app</div></div></summary>
+    <div class="card" id="langCard"><h2>Language</h2>
+      <div class="btns" data-notr><button class="small" id="lang_en" onclick="I18N.set('en')">English</button><button class="small" id="lang_ko" onclick="I18N.set('ko')">한국어</button></div></div>
+    <div class="card" id="winCard" style="display:none"><h2>Windows app</h2>
+      <div id="winGet" style="display:none"><p class="mut" style="font-size:13px">Install TradeBot on this PC: it opens your dashboard in its own window, and updates itself from your bot server.</p>
+        <a href="/app/TradeBot-Setup.exe" download><button class="small primary" style="margin-top:8px">Download for Windows</button></a>
+        <p class="mut" style="font-size:12px;margin-top:6px">Uninstall it any time from Windows Settings → Apps → Installed apps.</p></div>
+      <div id="winIn" style="display:none">
+        <div class="item"><div class="top"><span>Server</span><span class="mut" id="winServer"></span></div></div>
+        <div class="item"><div class="top"><span>App version</span><span class="mut" id="winVer"></span></div>
+          <div class="sub">Updates download from your bot server; the app asks before installing one.</div></div>
+        <div class="btns" style="margin-top:8px"><button class="small" onclick="TradeBotDesktop.checkForUpdate()">Check for updates</button>
+          <button class="small" onclick="TradeBotDesktop.changeServer()">Change server</button></div></div></div>
+    <div class="card" id="appCard" style="display:none"><h2>Android app</h2>
+      <div class="item"><div class="top"><span>Server</span><span class="mut" id="appServer"></span></div></div>
+      <div class="item"><div class="top"><span>Fingerprint / PIN lock</span><button class="small" id="appLockBtn" onclick="toggleAppLock()"></button></div>
+        <div class="sub">Asks for your fingerprint or screen lock each time the app opens.</div></div>
+      <div class="item"><div class="top"><span>App version</span><span class="mut" id="appVer"></span></div>
+        <div class="sub">Updates download from your bot server and install by themselves when you leave the app.</div></div>
+      <div class="btns" style="margin-top:8px"><button class="small" id="appUpdBtn" onclick="TradeBotApp.checkForUpdate()">Check for updates</button>
+        <button class="small" onclick="TradeBotApp.changeServer()">Change server</button></div></div>
+    </details>
+    <details class="grp" id="g-security"><summary><div><b>Security &amp; devices</b><div class="sub">Signed-in devices, 2-step login</div></div></summary>
+    <div class="card" id="devCard"><h2><span>Signed-in devices</span><span id="tfa"></span></h2><div id="sessions"></div>
+      <button class="small danger" style="margin-top:8px" onclick="revokeOthers()">Sign out all other devices</button></div>
+    </details>
+    <details class="grp" id="g-tax"><summary><div><b>Tax</b><div class="sub">Export closed trades for your tax return</div></div></summary>
+    <div class="card" id="taxCard"><h2>Tax export</h2>
+      <p class="mut" style="font-size:13px">Closed trades with cost basis and gains in KRW and USD (exchange rate on each trade date). Have a tax professional review it.</p>
+      <div class="btns" style="margin-top:8px"><select id="taxYear"></select><button onclick="exportTax()">Download CSV</button></div>
+      <div id="taxReview" style="margin-top:10px"></div></div>
+    </details>
     <button onclick="logout()">Sign out this device</button>
   </section>
 </main>
@@ -263,6 +293,7 @@ function line(svg, vals, marks = []) {
 
 function render(s) {
   ST = s;
+  renderHealth(s.health);
   const m = $('mode'); m.textContent = s.mode === 'live' ? ('LIVE' + (s.live_capital_krw ? ' · ' + won(s.live_capital_krw) + ' cap' : '')) : (s.data_source === 'demo' ? 'PAPER · DEMO DATA' : 'PAPER'); m.className = 'badge ' + s.mode; if ($('paperCard')) $('paperCard').style.display = s.mode === 'live' ? 'none' : '';
   $('dot').className = 'dot ' + (s.last_error ? 'err' : s.paused ? 'paused' : 'ok');
   $('tick').textContent = 'checked ' + ago(s.last_tick);
@@ -506,6 +537,44 @@ $('lang_' + I18N.lang).className = 'small primary';
 let timer = null;
 function start() { $('login').style.display = 'none'; $('app').style.display = 'block'; load(true); clearInterval(timer); timer = setInterval(() => { if (document.querySelector('nav button.on').dataset.t !== 'settings') load(); }, 10000); }
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+
+// "Is everything OK?" — top of the overview. The server decides what's wrong (app/server.py health_summary).
+function renderHealth(h) {
+  if (!h) return;
+  const titles = {ok: 'Everything is OK', act: 'Needs your attention', bad: 'Something is wrong'};
+  $('okIcon').className = 'okicon ' + h.overall; $('okIcon').textContent = h.overall === 'ok' ? '✓' : '!';
+  $('okTitle').textContent = titles[h.overall];
+  const parts = [h.paused ? 'Paused' : 'Running', h.seconds_since_check == null ? 'not checked yet' : 'checked ' + agoS(h.seconds_since_check),
+    `today ${h.buys_today} ${h.buys_today === 1 ? 'buy' : 'buys'}, ${h.sells_today} ${h.sells_today === 1 ? 'sell' : 'sells'}`,
+    `${h.open_positions} open ${h.open_positions === 1 ? 'position' : 'positions'}`];
+  $('okSub').textContent = parts.join(' · ');
+  const row = i => `<div class="okitem ${i.level}"><span>${esc(i.text)}</span>${i.go ? `<button class="small" onclick="goTo('${i.go}')">${i.level === 'info' ? 'Set up' : 'Fix'}</button>` : ''}</div>`;
+  const urgent = h.items.filter(i => i.level === 'bad').concat(h.items.filter(i => i.level === 'act'));
+  const tips = h.items.filter(i => i.level === 'info');
+  const wasOpen = !!document.querySelector('#okTips[open]');
+  $('okItems').innerHTML = (urgent.length ? urgent.map(row).join('') : '<div class="sub" style="margin-top:10px">Nothing needs your attention.</div>') +
+    (tips.length ? `<details id="okTips"${wasOpen ? ' open' : ''} style="margin-top:10px"><summary class="sub" style="cursor:pointer">${tips.length} ${tips.length === 1 ? 'suggestion' : 'suggestions'}</summary>${tips.map(row).join('')}</details>` : '');
+}
+const agoS = s => s < 60 ? s + 's ago' : s < 3600 ? Math.round(s / 60) + 'm ago' : Math.round(s / 3600) + 'h ago';
+// Jump to the card that fixes something: switches tab, opens its section, scrolls to it.
+function goTo(id) {
+  const el = $(id); if (!el) return;
+  const tab = el.closest('.tab').id.slice(2);
+  document.querySelector(`nav button[data-t=${tab}]`).click();
+  const g = el.closest('details.grp'); if (g) g.open = true;
+  setTimeout(() => { el.scrollIntoView({behavior: 'smooth', block: 'start'}); el.style.outline = '2px solid var(--acc)'; setTimeout(() => el.style.outline = '', 2000); }, 300);
+}
+// Settings sections remember whether you left them open.
+(function () {
+  let open; try { open = JSON.parse(localStorage.getItem('tb_groups') || '["g-trading"]'); } catch (e) { open = ['g-trading']; }
+  document.querySelectorAll('details.grp').forEach(d => {
+    d.open = open.includes(d.id);
+    d.addEventListener('toggle', () => {
+      const now = [...document.querySelectorAll('details.grp')].filter(x => x.open).map(x => x.id);
+      try { localStorage.setItem('tb_groups', JSON.stringify(now)); } catch (e) {}
+    });
+  });
+})();
 
 // Updates: new versions go to the preview copy first; you approve them (or undo) here.
 async function renderUpdates() {
