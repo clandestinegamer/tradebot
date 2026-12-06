@@ -53,9 +53,11 @@ fi
 
 # ── 2. approve / undo for the live bot ──
 deploy() {                                             # switch live to commit $1
+  local before; before=$(git rev-parse HEAD)
   git reset -q --hard "$1" || return 1
   docker compose up -d --build || return 1
-  docker compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile >/dev/null 2>&1 || true
+  # The web server keeps reading the old Caddyfile until it restarts (it's mounted as a single file).
+  git diff --quiet "$before" "$1" -- Caddyfile || docker compose restart caddy || true
 }
 
 if [ -f "$REQ" ]; then
