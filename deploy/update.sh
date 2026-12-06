@@ -2,8 +2,9 @@
 # Automatic updates. A systemd timer runs this every 5 minutes (see install-updater.sh).
 #   1. Bot: if the `release` branch on GitHub has moved (it only moves after the tests pass),
 #      pull it and rebuild. .env, data/ and the database are never touched.
-#   2. Android app: copy the newest TradeBot.apk + version.json into data/app/, where the
-#      phone app checks for updates.
+#   2. Apps: copy the newest TradeBot.apk + version.json into data/app/, and the Windows
+#      installer + version.json into data/app/windows/, where the apps
+#      check for updates.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 

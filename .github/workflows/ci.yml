@@ -2,8 +2,9 @@
 #   1. runs the test suite;
 #   2. if the tests pass, moves the `release` branch to this commit. Your server's
 #      auto-updater only ever installs code from `release`, so a broken commit never reaches it;
-#   3. builds the Android app and publishes it (plus version.json) as the "Android app" release.
-#      Your server copies those to /app/, and the app updates itself from there.
+#   3. builds the Android app and publishes it (plus version.json) as the "Android app" release,
+#      and the Windows app installer as the "Windows app" release.
+#      Your server copies those to /app/, and the apps update themselves from there.
 name: Test, release, build app
 
 on:
@@ -81,3 +82,52 @@ jobs:
             TradeBot.apk
             version.json
           make_latest: true
+
+  windows:
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0          # full history, to count app changes for the version number
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "9.0.x"
+
+      - name: Build TradeBot.exe
+        shell: bash
+        run: |
+          APP_VERSION=$((100 + $(git rev-list --count HEAD -- windows)))
+          echo "APP_VERSION=$APP_VERSION" >> "$GITHUB_ENV"
+          dotnet publish windows/TradeBot.csproj -c Release -p:AppVersion=$APP_VERSION -o winout
+
+      - name: Build the installer (English + Korean)
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          & $iscc "/DAppVersion=$env:APP_VERSION" "/DSourceExe=$PWD\winout\TradeBot.exe" "/O$PWD" windows\installer.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Write version.json
+        shell: bash
+        run: |
+          SHA=$(sha256sum TradeBot-Setup.exe | cut -d' ' -f1)
+          printf '{"versionCode": %s, "versionName": "1.%s", "sha256": "%s", "commit": "%s"}\n' \
+            "$APP_VERSION" "$APP_VERSION" "$SHA" "$GITHUB_SHA" > version.json
+          cat version.json
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: windows-latest
+          name: Windows app
+          body: |
+            TradeBot for Windows 1.${{ env.APP_VERSION }}, built from commit ${{ github.sha }}.
+            Easiest install: open your dashboard on your PC and use Settings → Windows app → Download.
+            After that the app updates itself from your bot server.
+          files: |
+            TradeBot-Setup.exe
+            version.json
+          make_latest: false

@@ -157,6 +157,20 @@ Check what the updater did with `journalctl -u tradebot-update -n 30`.
 
 To build it yourself instead: open `android/` in Android Studio, or run `./gradlew assembleRelease` with the Android SDK installed.
 
+### The Windows app
+
+`windows/` is a small Windows program that opens your dashboard in its own window (Microsoft Edge WebView2, already part of Windows 10/11). CI builds it with an installer and publishes them as the **Windows app** release. Your server copies them to `data/app/windows/` like the phone app.
+
+- **Install:** open your dashboard in a browser on your PC, go to **Settings → Windows app → Download for Windows**, and run `TradeBot-Setup.exe`. It installs for your Windows user only, so no admin password is needed. The installer is not code-signed, so Windows SmartScreen may say "Windows protected your PC". Click **More info → Run anyway**. On first start the app asks for your server address (the same `https://…` address you use on your phone).
+- **Language:** English or 한국어. You pick it in the installer, and can change it any time from the app's **Language** menu or the dashboard's language button. Both stay in step.
+- **Updates:** the app checks your server when it starts and every 6 hours (or **TradeBot → Check for updates**). It asks before installing, checks the SHA-256, then closes and reopens by itself.
+- **Uninstall:** Windows **Settings → Apps → Installed apps → TradeBot → Uninstall**. This also removes the app's settings and saved login from the PC. Your bot and server are not affected.
+- The app only shows pages from your bot server. Other links open in your normal browser.
+
+To build it yourself: `dotnet publish windows/TradeBot.csproj -c Release`, then compile `windows/installer.iss` with Inno Setup 6.
+
+The dashboard's own English/한국어 switch is in **Settings → Language** (or the button at the top). Translations live in `dashboard/i18n.js`. Text written by the bot itself (trade reasons, Claude's answers) stays in English.
+
 ## 5. Alerts, health checks and safety monitors
 
 **Phone alerts** (Telegram, KakaoTalk or both; keys go in `.env`):

@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- TradeBot for Windows: a small window around the dashboard (WebView2), with
+       English/Korean menus and self-updates from the bot server.
+       CI builds it with:  dotnet publish -c Release -p:AppVersion=N  (N = version number) -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net9.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>TradeBot</AssemblyName>
+    <RootNamespace>TradeBotDesktop</RootNamespace>
+    <ApplicationIcon>icon.ico</ApplicationIcon>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+
+    <AppVersion Condition="'$(AppVersion)' == ''">0</AppVersion>
+    <Version>1.$(AppVersion).0</Version>
+    <Product>TradeBot</Product>
+    <Company>TradeBot</Company>
+    <Description>TradeBot dashboard for Windows</Description>
+
+    <!-- one TradeBot.exe that runs without installing .NET -->
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <DebugType>none</DebugType>
+    <SatelliteResourceLanguages>en;ko</SatelliteResourceLanguages>
+    <!-- harmless: the WebView2 package also ships a WPF control we don't use -->
+    <NoWarn>$(NoWarn);MSB3277</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.3537.50" />
+  </ItemGroup>
+
+</Project>

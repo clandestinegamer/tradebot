@@ -53,10 +53,14 @@
   details summary{cursor:pointer;color:var(--acc);font-size:14px;margin-top:6px}
   .pill{display:inline-block;font-size:11px;padding:1px 7px;border-radius:99px;border:1px solid var(--line);color:var(--mut);margin-left:6px;font-weight:600}
   .pill.pass{border-color:var(--up);color:var(--up)} .pill.fail{border-color:var(--dn);color:var(--dn)}
+  .lang{font-size:12px;padding:4px 9px;border-radius:99px;font-weight:600}
+  .langrow{display:flex;justify-content:flex-end}
+  @media (min-width:760px){ main,header{max-width:720px;margin-left:auto;margin-right:auto} nav{justify-content:center} nav button{max-width:144px} }
 </style>
 </head>
 <body>
 <section id="login">
+  <div class="langrow"><button class="lang" data-notr onclick="I18N.toggle()" id="langBtn0"></button></div>
   <h1 style="font-size:22px">TradeBot</h1>
   <p class="mut" style="margin-top:6px">Sign in to this device.</p>
   <input id="tok" type="password" autocomplete="current-password" placeholder="Dashboard password">
@@ -66,7 +70,7 @@
 </section>
 
 <div id="app" style="display:none">
-<header><span class="dot" id="dot"></span><h1>TradeBot</h1><span class="badge" id="mode">—</span></header>
+<header><span class="dot" id="dot"></span><h1>TradeBot</h1><button class="lang" data-notr onclick="I18N.toggle()" id="langBtn"></button><span class="badge" id="mode">—</span></header>
 <main>
   <!-- OVERVIEW -->
   <section class="tab on" id="t-home">
@@ -87,7 +91,7 @@
       </div>
       <button class="danger" style="width:100%;margin-top:8px" onclick="$('kill').style.display='block'">Kill switch — sell everything</button>
       <div class="kill" id="kill">
-        <p class="mut" style="font-size:13px">Sells every open position at market and pauses the bot. Type <b>SELL ALL</b> to confirm.</p>
+        <p class="mut" style="font-size:13px" data-i18n="kill_help">Sells every open position at market and pauses the bot. Type <b>SELL ALL</b> to confirm.</p>
         <input id="killTxt" autocomplete="off" placeholder="SELL ALL">
         <button class="danger" style="width:100%" onclick="kill()">Confirm</button>
         <div class="err" id="killMsg"></div>
@@ -111,8 +115,8 @@
     <div class="card"><h2>Ask Claude about your bot</h2>
       <input id="askQ" placeholder="e.g. Why did you buy NVDA? What's my worst symbol this month?">
       <button class="primary" style="width:100%" onclick="askClaude()">Ask</button>
-      <div id="askA" style="white-space:pre-wrap;font-size:14px;margin-top:10px"></div></div>
-    <div class="card"><h2><span>Claude's weekly review</span><button class="small" onclick="reviewNow()">Write one now</button></h2><div id="review" style="white-space:pre-wrap;font-size:14px"></div></div>
+      <div id="askA" data-notr style="white-space:pre-wrap;font-size:14px;margin-top:10px"></div></div>
+    <div class="card"><h2><span>Claude's weekly review</span><button class="small" onclick="reviewNow()">Write one now</button></h2><div id="review" data-notr style="white-space:pre-wrap;font-size:14px"></div></div>
     <div class="card"><h2>Worst-case outlook</h2><div id="mc"></div></div>
     <div class="card" id="cmpCard" style="display:none"><h2><span>Side-by-side paper accounts</span><span>swing-trade P&amp;L</span></h2><div id="cmp"></div></div>
     <div class="card"><h2>Are the filters earning their keep?</h2>
@@ -162,18 +166,30 @@
         <div class="sub">Updates download from your bot server and install by themselves when you leave the app.</div></div>
       <div class="btns" style="margin-top:8px"><button class="small" id="appUpdBtn" onclick="TradeBotApp.checkForUpdate()">Check for updates</button>
         <button class="small" onclick="TradeBotApp.changeServer()">Change server</button></div></div>
+    <div class="card" id="winCard" style="display:none"><h2>Windows app</h2>
+      <div id="winGet" style="display:none"><p class="mut" style="font-size:13px">Install TradeBot on this PC: it opens your dashboard in its own window, and updates itself from your bot server.</p>
+        <a href="/app/TradeBot-Setup.exe" download><button class="small primary" style="margin-top:8px">Download for Windows</button></a>
+        <p class="mut" style="font-size:12px;margin-top:6px">Uninstall it any time from Windows Settings → Apps → Installed apps.</p></div>
+      <div id="winIn" style="display:none">
+        <div class="item"><div class="top"><span>Server</span><span class="mut" id="winServer"></span></div></div>
+        <div class="item"><div class="top"><span>App version</span><span class="mut" id="winVer"></span></div>
+          <div class="sub">Updates download from your bot server; the app asks before installing one.</div></div>
+        <div class="btns" style="margin-top:8px"><button class="small" onclick="TradeBotDesktop.checkForUpdate()">Check for updates</button>
+          <button class="small" onclick="TradeBotDesktop.changeServer()">Change server</button></div></div></div>
+    <div class="card"><h2>Language</h2>
+      <div class="btns" data-notr><button class="small" id="lang_en" onclick="I18N.set('en')">English</button><button class="small" id="lang_ko" onclick="I18N.set('ko')">한국어</button></div></div>
     <div class="card" id="etCard" style="display:none"><h2><span>E*TRADE</span><span id="etState"></span></h2>
       <p class="mut" style="font-size:13px" id="etHelp">E*TRADE needs you to log in once a day (the connection ends every night at midnight New York time, 2 PM in Korea). Paper trading doesn't need it: it uses free delayed prices.</p>
       <div class="btns"><button class="small primary" id="etLoginBtn" onclick="etLogin()">Log in to E*TRADE</button>
         <button class="small" id="etOutBtn" onclick="etLogout()" style="display:none">Disconnect</button></div>
       <div id="etStep2" style="display:none;margin-top:8px">
-        <p style="font-size:13px">1. <a id="etLink" href="#" target="_blank" rel="noopener noreferrer" style="color:var(--acc);font-weight:600">Open the E*TRADE login page</a>, sign in and press <b>Accept</b>.<br>
+        <p style="font-size:13px" data-i18n="et_steps">1. <a id="etLink" href="#" target="_blank" rel="noopener noreferrer" style="color:var(--acc);font-weight:600">Open the E*TRADE login page</a>, sign in and press <b>Accept</b>.<br>
         2. E*TRADE shows a short code. Copy it, come back here and paste it below.</p>
         <input id="etCode" autocomplete="off" autocapitalize="characters" placeholder="Verification code">
         <button class="small" style="margin-top:6px" onclick="etVerify()">Connect</button></div>
       <div class="err" id="etMsg"></div></div>
     <div class="card" id="paperCard"><h2>Paper account</h2>
-      <p class="mut" style="font-size:13px">Start the practice account over: closes nothing at a broker, just wipes paper positions and trade history and resets the cash. Useful after switching exchange. Type <b>RESET</b> to confirm.</p>
+      <p class="mut" style="font-size:13px" data-i18n="reset_help">Start the practice account over: closes nothing at a broker, just wipes paper positions and trade history and resets the cash. Useful after switching exchange. Type <b>RESET</b> to confirm.</p>
       <input id="resetTxt" autocomplete="off" placeholder="RESET">
       <button class="small" style="margin-top:6px" onclick="paperReset()">Start paper account over</button>
       <div class="err" id="resetMsg"></div></div>
@@ -186,6 +202,7 @@
 </nav>
 </div>
 
+<script src="/i18n.js"></script>
 <script>
 let SID = null, ST = null, SET = null;
 try { SID = localStorage.getItem('tb_session'); } catch (e) {}
@@ -215,7 +232,7 @@ async function showLogin(msg) {
   try { const i = await (await fetch('/api/login-info')).json(); $('code').style.display = i.two_step ? 'block' : 'none'; } catch (e) {}
 }
 async function doLogin() {
-  const device = (window.TradeBotApp ? 'TradeBot app · ' : '') + (navigator.userAgentData && navigator.userAgentData.platform ? navigator.userAgentData.platform + ' · ' : '') + (/Android/.test(navigator.userAgent) ? 'Android phone' : navigator.platform || 'browser');
+  const device = (window.TradeBotApp ? 'TradeBot app · ' : window.TradeBotDesktop ? 'TradeBot Windows app · ' : '') + (navigator.userAgentData && navigator.userAgentData.platform ? navigator.userAgentData.platform + ' · ' : '') + (/Android/.test(navigator.userAgent) ? 'Android phone' : navigator.platform || 'browser');
   const r = await fetch('/api/login', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({token: $('tok').value.trim(), code: $('code').value.trim(), device})});
   const d = await r.json().catch(() => ({}));
   if (!r.ok) { $('loginErr').textContent = d.detail || 'Sign-in failed'; return; }
@@ -384,7 +401,18 @@ async function exportTax() {
   }
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click();
 }
+async function renderWinCard() {
+  const d = window.TradeBotDesktop;
+  if (d) {
+    $('winCard').style.display = ''; $('winIn').style.display = ''; $('winGet').style.display = 'none';
+    $('winServer').textContent = d.server; $('winVer').textContent = d.version; return;
+  }
+  if (window.TradeBotApp || /Android|iPhone|iPad/i.test(navigator.userAgent) || !/Windows/i.test(navigator.userAgent)) return;
+  try { const r = await fetch('/app/windows/version.json', {cache: 'no-store'}); if (!r.ok) return; } catch (e) { return; }
+  $('winCard').style.display = ''; $('winGet').style.display = ''; $('winIn').style.display = 'none';
+}
 function renderAppCard() {
+  renderWinCard();
   if (!window.TradeBotApp) return;
   $('appCard').style.display = ''; $('appServer').textContent = TradeBotApp.server();
   $('appLockBtn').textContent = TradeBotApp.lockEnabled() ? 'On — turn off' : 'Off — turn on';
@@ -467,6 +495,8 @@ async function paperReset() {
   catch (e) { $('resetMsg').textContent = e.message; }
 }
 
+$('langBtn').textContent = $('langBtn0').textContent = I18N.lang === 'ko' ? 'English' : '한국어';
+$('lang_' + I18N.lang).className = 'small primary';
 let timer = null;
 function start() { $('login').style.display = 'none'; $('app').style.display = 'block'; load(true); clearInterval(timer); timer = setInterval(() => { if (document.querySelector('nav button.on').dataset.t !== 'settings') load(); }, 10000); }
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});

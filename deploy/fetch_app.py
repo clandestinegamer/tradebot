@@ -1,4 +1,5 @@
-"""Copy the newest Android app from the GitHub release "android-latest" into data/app/.
+"""Copy the newest apps from GitHub releases into data/app/:
+"android-latest" (TradeBot.apk) into data/app/, and "windows-latest" (TradeBot-Setup.exe) into data/app/windows/.
 
 Usage: python3 fetch_app.py OWNER/REPO OUT_DIR  < token-file
 Standard library only, so it runs on a bare Ubuntu server.
@@ -32,12 +33,15 @@ def call(url, token, accept="application/vnd.github+json"):
         raise
 
 
-def main():
-    repo, out = sys.argv[1], sys.argv[2]
-    token = sys.stdin.read().strip()
-    rel = json.loads(call(f"{API}/repos/{repo}/releases/tags/android-latest", token))
+def fetch(repo, token, tag, filename, out, label):
+    try:
+        rel = json.loads(call(f"{API}/repos/{repo}/releases/tags/{tag}", token))
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            return                               # this app hasn't been built yet
+        raise
     assets = {a["name"]: a["url"] for a in rel.get("assets", [])}
-    if "version.json" not in assets or "TradeBot.apk" not in assets:
+    if "version.json" not in assets or filename not in assets:
         return                                   # no app build published yet
     remote = json.loads(call(assets["version.json"], token, "application/octet-stream"))
     vfile = os.path.join(out, "version.json")
@@ -47,17 +51,33 @@ def main():
                 return                           # already have this version
     except (OSError, ValueError):
         pass
-    apk = call(assets["TradeBot.apk"], token, "application/octet-stream")
-    if hashlib.sha256(apk).hexdigest() != remote["sha256"]:
-        sys.exit("downloaded APK doesn't match version.json; skipped")
+    blob = call(assets[filename], token, "application/octet-stream")
+    if hashlib.sha256(blob).hexdigest() != remote["sha256"]:
+        print(f"downloaded {filename} doesn't match version.json; skipped", file=sys.stderr)
+        return
     os.makedirs(out, exist_ok=True)
-    for name, data in (("TradeBot.apk", apk), ("version.json", json.dumps(remote).encode())):
-        tmp = os.path.join(out, name + ".tmp")   # APK first, so version.json never points at a missing file
+    for name, data in ((filename, blob), ("version.json", json.dumps(remote).encode())):
+        tmp = os.path.join(out, name + ".tmp")   # app first, so version.json never points at a missing file
         with open(tmp, "wb") as f:
             f.write(data)
         os.chmod(tmp, 0o644)
         os.replace(tmp, os.path.join(out, name))
-    print(f"app update {remote.get('versionName')} ready for phones")
+    print(f"app update {remote.get('versionName')} ready for {label}")
+
+
+def main():
+    repo, out = sys.argv[1], sys.argv[2]
+    token = sys.stdin.read().strip()
+    failed = False
+    for tag, filename, sub, label in (("android-latest", "TradeBot.apk", "", "phones"),
+                                      ("windows-latest", "TradeBot-Setup.exe", "windows", "Windows PCs")):
+        try:
+            fetch(repo, token, tag, filename, os.path.join(out, sub) if sub else out, label)
+        except Exception as e:                   # one app failing shouldn't stop the other
+            print(f"{tag}: {e}", file=sys.stderr)
+            failed = True
+    if failed:
+        sys.exit(1)
 
 
 if __name__ == "__main__":

@@ -1,5 +1,6 @@
 """Order safety, guardian, backups, stress/Monte Carlo, small-live, strategy options, new signals, conveniences."""
 import os
+from pathlib import Path
 from datetime import date, datetime, timezone
 from types import SimpleNamespace
 
@@ -356,6 +357,45 @@ def test_app_update_files(tmp_path):
         assert r.status_code == 200 and r.json()["versionCode"] == 105  # no login needed
         r = c.get("/app/TradeBot.apk")
         assert r.content == b"PK-apk" and r.headers["content-type"] == "application/vnd.android.package-archive"
+
+
+def test_windows_app_files_and_translations(tmp_path):
+    eng, _ = engine_at_setup()
+    eng.store = Store(str(tmp_path / "bot.db"))
+    with TestClient(build_app(eng.cfg, eng, run_loop=False)) as c:
+        assert c.get("/app/windows/version.json").status_code == 404   # nothing published yet
+        assert c.get("/app/TradeBot-Setup.exe").status_code == 404
+        (tmp_path / "app" / "windows").mkdir(parents=True)
+        (tmp_path / "app" / "windows" / "version.json").write_text('{"versionCode": 101, "sha256": "ab"}')
+        (tmp_path / "app" / "windows" / "TradeBot-Setup.exe").write_bytes(b"MZ-setup")
+        r = c.get("/app/windows/version.json")
+        assert r.status_code == 200 and r.json()["versionCode"] == 101  # no login needed
+        r = c.get("/app/TradeBot-Setup.exe")
+        assert r.content == b"MZ-setup" and "TradeBot-Setup.exe" in r.headers["content-disposition"]
+        r = c.get("/i18n.js")                                          # Korean translations for the dashboard
+        assert r.status_code == 200 and "I18N" in r.text and "javascript" in r.headers["content-type"]
+
+
+def test_fetch_app_gets_both_apps(tmp_path, monkeypatch):
+    import hashlib, importlib.util, io, json as _json
+    spec = importlib.util.spec_from_file_location("fetch_app", Path(__file__).resolve().parents[1] / "deploy" / "fetch_app.py")
+    fa = importlib.util.module_from_spec(spec); spec.loader.exec_module(fa)
+    apk, exe = b"PK-apk", b"MZ-setup"
+    files = {
+        "/releases/tags/android-latest": _json.dumps({"assets": [{"name": "version.json", "url": "a-v"}, {"name": "TradeBot.apk", "url": "a-f"}]}).encode(),
+        "/releases/tags/windows-latest": _json.dumps({"assets": [{"name": "version.json", "url": "w-v"}, {"name": "TradeBot-Setup.exe", "url": "w-f"}]}).encode(),
+        "a-v": _json.dumps({"versionCode": 105, "versionName": "1.105", "sha256": hashlib.sha256(apk).hexdigest()}).encode(),
+        "a-f": apk,
+        "w-v": _json.dumps({"versionCode": 101, "versionName": "1.101", "sha256": hashlib.sha256(exe).hexdigest()}).encode(),
+        "w-f": exe,
+    }
+    monkeypatch.setattr(fa, "call", lambda url, token, accept=None: next(v for k, v in files.items() if url.endswith(k)))
+    monkeypatch.setattr("sys.argv", ["fetch_app.py", "me/tradebot", str(tmp_path)])
+    monkeypatch.setattr("sys.stdin", io.StringIO("token"))
+    fa.main()
+    assert (tmp_path / "TradeBot.apk").read_bytes() == apk
+    assert (tmp_path / "windows" / "TradeBot-Setup.exe").read_bytes() == exe
+    assert _json.loads((tmp_path / "windows" / "version.json").read_text())["versionCode"] == 101
 
 
 def test_stock_symbols_wait_for_kis_keys():

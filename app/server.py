@@ -173,6 +173,10 @@ def build_app(cfg: Config | None = None, engine: Engine | None = None, run_loop:
     def icon():
         return FileResponse(DASH / "icon.svg", media_type="image/svg+xml")
 
+    @app.get("/i18n.js", include_in_schema=False)
+    def i18n():
+        return FileResponse(DASH / "i18n.js", media_type="text/javascript", headers={"Cache-Control": "no-cache"})
+
     @app.get("/sw.js", include_in_schema=False)
     def sw():
         return FileResponse(DASH / "sw.js", media_type="text/javascript")
@@ -187,6 +191,22 @@ def build_app(cfg: Config | None = None, engine: Engine | None = None, run_loop:
         if not f or not f.is_file():
             raise HTTPException(404, "no app update published on this server yet")
         return FileResponse(f, media_type="application/json", headers={"Cache-Control": "no-store"})
+
+    # ── Windows app (same idea: the installer holds no secrets; the app checks the SHA-256 in version.json) ──
+    @app.get("/app/windows/version.json", include_in_schema=False)
+    def win_version():
+        f = app_dir / "windows" / "version.json" if app_dir else None
+        if not f or not f.is_file():
+            raise HTTPException(404, "no Windows app published on this server yet")
+        return FileResponse(f, media_type="application/json", headers={"Cache-Control": "no-store"})
+
+    @app.get("/app/TradeBot-Setup.exe", include_in_schema=False)
+    def win_setup():
+        f = app_dir / "windows" / "TradeBot-Setup.exe" if app_dir else None
+        if not f or not f.is_file():
+            raise HTTPException(404, "no Windows app published on this server yet")
+        return FileResponse(f, media_type="application/vnd.microsoft.portable-executable", filename="TradeBot-Setup.exe",
+                            headers={"Cache-Control": "no-store"})
 
     @app.get("/app/TradeBot.apk", include_in_schema=False)
     def app_apk():
