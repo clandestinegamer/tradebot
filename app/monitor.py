@@ -107,10 +107,10 @@ class Monitor:
         self.e.store.set("review_week", week)
         threading.Thread(target=self.run_review, daemon=True, name="weekly-review").start()
 
-    def run_review(self) -> str:
+    def run_review(self, lang: str = "en") -> str:
         from .ask import WEEKLY_QUESTION, ask
         try:
-            text = ask(self.e, WEEKLY_QUESTION, count=False)
+            text = ask(self.e, WEEKLY_QUESTION, count=False, lang=lang)
         except Exception as ex:
             self.e.store.event(f"weekly review failed: {ex}", "error")
             return ""

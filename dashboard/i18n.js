@@ -1,7 +1,7 @@
 // English / 한국어 for the dashboard.
 // The page is written in English. In Korean mode this file translates what's on screen as it
 // appears (labels, buttons, messages), using the exact-text table and patterns below.
-// Text that comes from the bot itself (trade reasons, Claude's answers, server notes) stays English.
+// Messages the bot writes itself (signal and trade reasons, market readings) are translated by the patterns too; Claude answers in Korean when asked from Korean mode.
 // Switching language reloads the page. The choice is stored per device; the Windows app keeps it too.
 (function () {
   const KEY = 'tb_lang';
@@ -206,7 +206,115 @@
   };
 
   const STOP = {'🔒 trailing stop': '🔒 추적 손절', '↑ stop': '↑ 손절', 'stop': '손절'};
+  // Messages the bot writes itself (signal reasons, outcomes, exit reasons, market readings).
+  // Prefixes translate the rest recursively, e.g. "skipped: blocked by risk: max open positions reached (3)".
+  const EVENTS = {'FOMC rate decision': 'FOMC 금리 결정', 'CPI inflation report': 'CPI 물가 발표', 'US jobs report': '미국 고용 보고서'};
+  const FG = {'Extreme Fear': '극단적 공포', 'Fear': '공포', 'Neutral': '중립', 'Greed': '탐욕', 'Extreme Greed': '극단적 탐욕'};
+  const EVERY = {daily: '매일', weekly: '매주', monthly: '매월'};
+  const LIMITER = {'risk-per-trade / total-risk cap': '거래당 위험 / 전체 위험 한도', 'max position size': '최대 포지션 크기', 'available cash': '사용 가능한 현금'};
+  const BOT = {
+    'indicators not ready': '지표 준비 중', 'trend reversed: fast EMA crossed below slow EMA': '추세 반전: 단기 EMA가 장기 EMA 아래로 내려감',
+    'holding: trend intact': '보유 중: 추세 유지', 'no setup': '진입 조건 없음', 'fast EMA crossed above slow EMA': '단기 EMA가 장기 EMA 위로 올라감',
+    'RSI recovered above 40 in an uptrend': '상승 추세에서 RSI가 40 위로 회복', 'breakout hold period over (new candle)': '돌파 보유 기간 종료 (새 캔들)',
+    'holding breakout': '돌파 후 보유 중', 'no breakout': '돌파 없음', 'waiting for the bounce': '반등 기다리는 중', 'no dip': '하락 없음',
+    'yesterday closed below the fast EMA': '어제 종가가 단기 EMA 아래', 'no valid price/volatility': '유효한 가격/변동성 정보 없음',
+    'stop-loss would be below zero (volatility too high)': '손절가가 0보다 낮아짐 (변동성이 너무 큼)', 'bot paused': '봇 일시정지 중',
+    '3 day trades in 5 days already (US pattern-day-trader rule, under $25k)': '최근 5일간 이미 당일 매매 3회 (미국 패턴 데이 트레이더 규칙, 2만5천 달러 미만 계좌)',
+    'failed the last walk-forward re-test (allocation 0)': '최근 워크포워드 재검증 실패 (배분 0)',
+    'market turned back up — closing the inverse (falling-market) position': '시장이 다시 오름 — 인버스(하락장용) 포지션 청산',
+    'kill switch': '긴급 정지', 'KIS keys not set': 'KIS 키 미설정', 'E*TRADE login needed today': '오늘 E*TRADE 로그인 필요',
+    'E*TRADE login needed today (Settings → E*TRADE)': '오늘 E*TRADE 로그인 필요 (설정 → E*TRADE)',
+    'Core rebalance': '코어 리밸런싱', 'Parking: releasing cash': '파킹: 현금 회수', 'Parking idle cash (money-market ETF)': '남는 현금 파킹 (MMF ETF)',
+    'normal amount': '기본 금액', 'regime filter off': '시장 국면 필터 꺼짐', 'no upcoming events': '예정된 일정 없음',
+    'executed': '체결됨', 'AI review disabled in config': '설정에서 AI 검토 꺼짐',
+    'set FINNHUB_API_KEY (free) to check earnings dates': '실적 발표일을 확인하려면 FINNHUB_API_KEY(무료)를 설정하세요',
+    'demo: polling every few seconds': '데모: 몇 초마다 가격 확인',
+    'Same rules, Claude review off': '같은 규칙, Claude 검토 끔',
+    'Stops 1.5×ATR, trailing 2×ATR (Claude off — compare with no-claude)': '손절 1.5×ATR, 추적 손절 2×ATR (Claude 끔 — no-claude와 비교)',
+    'The first review arrives Sunday at 20:00 KST (needs ANTHROPIC_API_KEY).': '첫 리뷰는 일요일 20:00(한국 시간)에 도착합니다 (ANTHROPIC_API_KEY 필요)',
+    'Not tax advice. Selling a loser before Dec 31 can offset gains; US wash-sale rules may disallow the loss if you buy the same security back within 30 days. Korea and the US tax these differently — check with a tax professional who handles both.':
+      '세무 조언이 아닙니다. 12월 31일 전에 손실 종목을 팔면 이익과 상계할 수 있습니다. 단, 30일 안에 같은 종목을 다시 사면 미국 워시세일 규칙에 따라 손실이 인정되지 않을 수 있습니다. 한국과 미국은 세금 처리 방식이 다르니 두 나라를 모두 다루는 세무 전문가와 상의하세요.',
+  };
+  Object.assign(KO, BOT);
+  Object.assign(KO, {                       // Settings → Updates messages from the server's update script
+    'The preview copy failed to start; your live bot is unaffected.': '미리보기 사본이 시작되지 않았습니다. 실제 봇에는 영향이 없습니다.',
+    'That update failed to start, so your bot stayed on the version it had.': '그 업데이트가 시작되지 않아 봇은 기존 버전을 그대로 유지했습니다.',
+    "Approve ignored: that version isn't one that passed the tests (or it's already live).": '승인 무시됨: 테스트를 통과한 버전이 아니거나 이미 적용된 버전입니다.',
+    'Undo failed to start the older version, so your bot stayed on the version it had.': '되돌리기 중 이전 버전이 시작되지 않아 봇은 기존 버전을 그대로 유지했습니다.',
+    'Nothing to undo.': '되돌릴 것이 없습니다.',
+  });
+
+  const BOT_PATTERNS = [
+    [/^Grid (\S+) (.+ × \d+)$/, m => `그리드 ${m[1]} ${m[2]}`],
+    [/^• (\S+) \((core|dca|grid|swing|park)\) (.+)$/, m => `• ${m[1]} (${({core: '코어', dca: '적립식', grid: '그리드', swing: '스윙', park: '파킹'})[m[2]]}) ${tr(m[3])}`],
+    [/^Approved: (.+)$/, m => '승인됨: ' + m[1]],
+    [/^Undone: back to (.+)$/, m => '되돌림: 이전 버전으로 복귀 — ' + m[1]],
+    [/^(.+) \[real-time\]$/, m => tr(m[1]) + ' [실시간]'],
+    [/^(.+) \[(risk ×.+)\]$/, m => `${tr(m[1])} [${m[2].split('; ').map(tr).join('; ')}]`],
+    [/^(trend|dip) mode \(ADX (\d+)\): (.+)$/, m => `${m[1] === 'trend' ? '추세' : '눌림목'} 모드 (ADX ${m[2]}): ${tr(m[3])}`],
+    [/^(.+?), but (.+)$/, m => `${tr(m[1])}, 하지만 ${tr(m[2])}`],
+    [/^(.+) \(RSI (\d+), ADX (\d+)\)$/, m => `${tr(m[1])} (RSI ${m[2]}, ADX ${m[3]})`],
+    [/^warming up \((\d+)\/(\d+) candles\)$/, m => `준비 중 (캔들 ${m[1]}/${m[2]}개)`],
+    [/^RSI (\d+) > 80, locking in gains$/, m => `RSI ${m[1]} > 80, 이익 확정`],
+    [/^RSI (\d+) is overbought$/, m => `RSI ${m[1]} 과매수`],
+    [/^price is below its (\d+)-candle average( \(falling, not dipping\))?$/, m => `가격이 ${m[1]}캔들 평균 아래` + (m[2] ? ' (일시 하락이 아닌 하락 추세)' : '')],
+    [/^trend is weak \(ADX (.+)\)$/, m => `추세가 약함 (ADX ${m[1]})`],
+    [/^volume (pace )?is light \((.+)× avg\)$/, m => `거래량${m[1] ? ' 속도가 느림' : '이 적음'} (평균의 ${m[2]}배)`],
+    [/^price broke above (.+) \(open \+ (.+)×range\)$/, m => `가격이 ${m[1]} 돌파 (시가 + ${m[2]}×변동폭)`],
+    [/^bounced back above the (\d+)-candle average$/, m => `${m[1]}캔들 평균 위로 반등`],
+    [/^no bounce after (\d+) candles — exiting$/, m => `${m[1]}캔들 동안 반등 없음 — 청산`],
+    [/^sharp dip: (.+)$/, m => '급락: ' + m[1]],
+    [/^daily loss limit hit \((.+)\)$/, m => `일일 손실 한도 도달 (${m[1]})`],
+    [/^max trades per day reached \((\d+)\)$/, m => `하루 최대 거래 횟수 도달 (${m[1]}회)`],
+    [/^max open positions reached \((\d+)\)$/, m => `최대 보유 종목 수 도달 (${m[1]}개)`],
+    [/^already holding (\d+) closely-related position\(s\) \(correlation limit\)$/, m => `서로 비슷하게 움직이는 종목을 이미 ${m[1]}개 보유 중 (상관관계 한도)`],
+    [/^total open risk already at the (.+)% cap$/, m => `전체 보유 위험이 이미 한도 ${m[1]}%에 도달`],
+    [/^order too small \(limited by (.+); (₩.+)\)$/, m => `주문 금액이 너무 작음 (제한 요인: ${LIMITER[m[1]] || m[1]}; ${m[2]})`],
+    [/^skipped: (.+)$/, m => '건너뜀: ' + tr(m[1])],
+    [/^inverse ETF only bought in a falling market: (.+)$/, m => '인버스 ETF는 하락장에서만 매수: ' + tr(m[1])],
+    [/^blocked by market regime: (.+)$/, m => '시장 국면 때문에 차단: ' + tr(m[1])],
+    [/^blocked by market conditions: (.+)$/, m => '시장 상황 때문에 차단: ' + tr(m[1])],
+    [/^blocked by risk: (.+)$/, m => '위험 관리로 차단: ' + tr(m[1])],
+    [/^risk ×(\S+): failed the last re-test$/, m => `위험 ×${m[1]}: 최근 재검증 실패`],
+    [/^risk ×(\S+): strong re-test \(PF (.+)\)$/, m => `위험 ×${m[1]}: 재검증 결과 우수 (PF ${m[2]})`],
+    [/^ranked #(\d+) of (\d+) by (\d+)-day strength \(only top (\d+) are bought\)$/, m => `${m[3]}일 상승 강도 순위 ${m[2]}개 중 ${m[1]}위 (상위 ${m[4]}개만 매수)`],
+    [/^AI (reject|error|skipped|approve): (.+)$/, m => `AI ${({reject: '거절', error: '오류', skipped: '건너뜀', approve: '승인'})[m[1]]}: ${tr(m[2])}`],
+    [/^AI unavailable, (proceeding \(fail_open\)|buy skipped): (.+)$/, m => `AI 사용 불가, ${m[1] === 'buy skipped' ? '매수 건너뜀' : '그대로 진행 (fail_open)'}: ${m[2]}`],
+    [/^order failed: (.+)$/, m => '주문 실패: ' + tr(m[1])],
+    [/^(stop-loss|trailing stop) hit \((.+)\)$/, m => `${m[1] === 'stop-loss' ? '손절가' : '추적 손절가'} 도달 (${m[2]})`],
+    [/^take-profit hit \((.+)\)$/, m => `목표가 도달 (${m[1]})`],
+    [/^partial profit: \+(.+)R reached, selling (.+)%$/, m => `부분 익절: +${m[1]}R 도달, ${m[2]}% 매도`],
+    [/^adding to a winner: \+(.+)R with the stop at break-even$/, m => `수익 중인 종목 추가 매수: +${m[1]}R, 손절가는 본전`],
+    [/^Core switch (.+) → (.+)$/, m => `코어 교체 ${m[1]} → ${m[2]}`],
+    [/^Core \(dual momentum\) → (.+)$/, m => `코어 (듀얼 모멘텀) → ${m[1]}`],
+    [/^DCA (daily|weekly|monthly) \((.+)\)$/, m => `적립식 ${EVERY[m[1]]} (${m[2].split(', ').map(tr).join(', ')})`],
+    [/^RSI (\d+) \(oversold\) ×2$/, m => `RSI ${m[1]} (과매도) ×2`],
+    [/^below 200-day average ×1\.5$/, () => '200일 평균 아래 ×1.5'],
+    [/^Grid (\S+) stopped: price fell below (.+)$/, m => `그리드 ${m[1]} 중지: 가격이 ${m[2]} 아래로 하락`],
+    [/^Grid (\S+) (take|buy) step (\d+)\/(\d+)$/, m => `그리드 ${m[1]} ${m[2] === 'take' ? '익절' : '매수'} 단계 ${m[3]}/${m[4]}`],
+    [/^(\S+) (above|below) its (\d+)-day average \((.+)\)$/, m => `${m[1]}이(가) ${m[3]}일 평균 ${m[2] === 'above' ? '위' : '아래'} (${m[4]})`],
+    [/^VIX (\S+) \((.+)% on the day\) — calm enough$/, m => `VIX ${m[1]} (당일 ${m[2]}%) — 안정적`],
+    [/^VIX (\S+) \(up (\d+)% in a day\)$/, m => `VIX ${m[1]} (하루 ${m[2]}% 상승)`],
+    [/^next: (.+) on (\d{4}-\d\d-\d\d)$/, m => `다음: ${m[2]} ${m[1].split(' + ').map(e => EVENTS[e] || e).join(' + ')}`],
+    [/^(.+) \((\d{4}-\d\d-\d\d) US\)$/, m => `${m[1].split(' + ').map(e => EVENTS[e] || (e === 'custom event' ? '직접 추가한 일정' : e)).join(' + ')} (미국 ${m[2]})`],
+    [/^built-in event dates have run out — add \[signals\] macro_extra$/, () => '내장된 일정 날짜가 끝났습니다 — [signals] macro_extra를 추가하세요'],
+    [/^last 3 sessions (.+)M USD \(data: (.+)\)$/, m => `최근 3거래일 ${m[1]}백만 달러 (데이터: ${m[2]})`],
+    [/^heavy ETF outflows: (.+)$/, m => 'ETF 대규모 자금 유출: ' + tr(m[1])],
+    [/^funding (.+)\/8h — longs are crowded$/, m => `펀딩비 ${m[1]}/8시간 — 매수 포지션 과열`],
+    [/^funding (.+)\/8h$/, m => `펀딩비 ${m[1]}/8시간`],
+    [/^Coinbase premium (.+)% — US investors selling$/, m => `코인베이스 프리미엄 ${m[1]}% — 미국 투자자 매도 중`],
+    [/^Coinbase premium (.+)%$/, m => `코인베이스 프리미엄 ${m[1]}%`],
+    [/^Upbit premium (.+)% — Korean market overheated$/, m => `업비트 프리미엄 ${m[1]}% — 한국 시장 과열`],
+    [/^Upbit premium (.+)% vs global$/, m => `업비트 프리미엄 (해외 대비) ${m[1]}%`],
+    [/^Fear & Greed (\d+) \((.+)\) — data: (.+)$/, m => `공포·탐욕 지수 ${m[1]} (${FG[m[2]] || m[2]}) — 데이터: ${m[3]}`],
+    [/^extreme greed: (.+)$/, m => '극단적 탐욕: ' + tr(m[1])],
+    [/^foreigners \+ institutions (sold|bought) (.+) shares net over (\d+) days$/, m => `외국인+기관 ${m[3]}일간 ${m[2]}주 순${m[1] === 'sold' ? '매도' : '매수'}`],
+    [/^(\S+) reports earnings on (\d{4}-\d\d-\d\d)$/, m => `${m[1]} 실적 발표일: ${m[2]}`],
+    [/^no (\S+) earnings in the next (\d+) days$/, m => `앞으로 ${m[2]}일 안에 ${m[1]} 실적 발표 없음`],
+    [/^data unavailable \((.+)\)$/, m => `데이터를 가져오지 못함 (${m[1]})`],
+  ];
   const PATTERNS = [
+    ...BOT_PATTERNS,
     [/^checked in (.+)$/, m => tr(m[1]) + ' 확인됨'],
     [/^checked (.+)$/, m => tr(m[1]) + ' 확인'],
     [/^(\d+)s ago$/, m => m[1] + '초 전'],
@@ -235,8 +343,8 @@
     [/^last used (.+)$/, m => '마지막 사용 ' + m[1]],
     [/^Realized in (\d+):$/, m => m[1] + '년 실현 손익:'],
     [/^(.+) days held$/, m => m[1] + '일 보유'],
-    [/^In: (.*)$/, m => '진입: ' + m[1]],
-    [/^Out: (.*)$/, m => '청산: ' + m[1]],
+    [/^In: (.*)$/, m => '진입: ' + tr(m[1])],
+    [/^Out: (.*)$/, m => '청산: ' + tr(m[1])],
     [/^slip (.+)$/, m => '슬리피지 ' + m[1]],
     [/^OK (.+)$/, m => '정상 ' + m[1]],
     [/^⚠ (\d+) problem\(s\)$/, m => `⚠ 문제 ${m[1]}건`],
@@ -258,7 +366,6 @@
     [/^(\d+) update\(s\) waiting for your approval$/, m => `승인을 기다리는 업데이트 ${m[1]}건`],
     [/^Last backup was (\d+) days ago$/, m => `마지막 백업이 ${m[1]}일 전입니다`],
     [/^(\d+) changes? waiting in preview:$/, m => `미리보기에서 대기 중인 변경 ${m[1]}건:`],
-    [/^next: (.+) on (\d{4}-\d\d-\d\d)$/, m => `다음: ${m[2]} ${m[1]}`],
     [/^funding (.+)$/, m => '펀딩비 ' + m[1]],
     [/^Core \((\d+)% of account\): holding$/, m => `코어 (계좌의 ${m[1]}%): 보유 중`],
     [/^since check on (\d{4}-\d\d-\d\d)$/, m => `${m[1]} 점검 이후`],

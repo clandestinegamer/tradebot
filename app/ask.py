@@ -70,7 +70,11 @@ WEEKLY_QUESTION = """Write my weekly TradeBot review (max ~250 words, plain text
 5) Up to 3 specific settings worth TESTING next (side-by-side or walk-forward) — not instructions to trade."""
 
 
-def ask(engine, question: str, variants: list | None = None, count: bool = True) -> str:
+KOREAN = ("\n\nWrite the whole answer in natural, plain Korean for someone who isn't a finance expert. "
+          "Keep ticker symbols, numbers and setting names exactly as they appear in the data.")
+
+
+def ask(engine, question: str, variants: list | None = None, count: bool = True, lang: str = "en") -> str:
     question = (question or "").strip()
     if not question:
         raise ValueError("ask a question")
@@ -85,5 +89,5 @@ def ask(engine, question: str, variants: list | None = None, count: bool = True)
     msg = engine.ai.client.messages.create(
         model=engine.cfg.ai.model, max_tokens=1200, system=SYSTEM,
         messages=[{"role": "user", "content": f"<bot_data>\n{build_context(engine, variants)}\n</bot_data>\n\n"
-                                              f"Question: {question[:1000]}"}])
+                                              f"Question: {question[:1000]}" + (KOREAN if lang == "ko" else "")}])
     return "".join(getattr(b, "text", "") for b in msg.content).strip()

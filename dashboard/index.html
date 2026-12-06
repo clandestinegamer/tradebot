@@ -270,8 +270,9 @@ const won = v => v == null ? '—' : (v < 0 ? '-₩' : '₩') + Math.abs(Math.ro
 const pct = v => v == null ? '—' : (v >= 0 ? '+' : '') + (+v).toFixed(2) + '%';
 const cls = v => v > 0 ? 'up' : v < 0 ? 'dn' : '';
 const num = v => v == null ? '—' : (Math.abs(v) >= 1000 ? Math.round(v).toLocaleString('en-US') : (+v).toLocaleString('en-US', {maximumFractionDigits: 4}));
-const ago = iso => { if (!iso) return 'never'; const s = (Date.now() - new Date(iso)) / 1000; return s < 60 ? Math.round(s) + 's ago' : s < 3600 ? Math.round(s/60) + 'm ago' : new Date(iso).toLocaleString(); };
-const when = iso => iso ? new Date(iso).toLocaleString([], {month:'short', day:'numeric', hour:'2-digit', minute:'2-digit'}) : '—';
+const ago = iso => { if (!iso) return 'never'; const s = (Date.now() - new Date(iso)) / 1000; return s < 60 ? Math.round(s) + 's ago' : s < 3600 ? Math.round(s/60) + 'm ago' : new Date(iso).toLocaleString(LOC); };
+const LOC = I18N.lang === 'ko' ? 'ko-KR' : [];               // dates in Korean format when Korean is on
+const when = iso => iso ? new Date(iso).toLocaleString(LOC, {month:'short', day:'numeric', hour:'2-digit', minute:'2-digit'}) : '—';
 const MKT = {upbit: 'Upbit', binance: 'Binance', coinbase: 'Coinbase', kis_kr: 'KRX', kis_us: 'US', etrade: 'E*TRADE'};
 // Plain language: friendly names for the bot's codes, and short explanations shown when you tap a dotted word.
 const STRAT = {trend_rsi: 'Trend following', vol_breakout: 'Breakout', dip_buy: 'Buy the dip', auto: 'Auto (trend or dip)'};
@@ -417,7 +418,7 @@ async function renderConditions() {
     const say = r.state === 'unavailable' ? "Couldn't get this data right now, so this check is skipped." : r.state === 'caution' ? (pl[r.action] || pl.block || '') : (pl.ok || '');
     return `<details class="item cond" data-k="${k}"${was.has(k) ? ' open' : ''}><summary><div class="top"><span>${label}</span><span class="${col}">${icon}</span></div>
       <div class="sub" style="color:var(--txt)">${esc(say)}</div></summary>
-      <div class="more">${esc(pl.what || '')}</div><div class="more">Reading: <span data-notr>${esc(r.detail)}</span></div></details>`; }).join('') +
+      <div class="more">${esc(pl.what || '')}</div><div class="more">Reading: <span>${esc(r.detail)}</span></div></details>`; }).join('') +
     '<div class="sub" style="font-size:12px;margin-top:6px">Tap a line to see what it measures.</div>';
   $('wknd').innerHTML = ST.weekend_crypto ? '<span class="warn">weekend: crypto size reduced</span>' : '';
 }
@@ -434,12 +435,12 @@ async function renderLongTerm() {
   $('lt').innerHTML = h;
 }
 async function askClaude() {
-  const q = $('askQ').value.trim(); if (!q) return; $('askA').textContent = 'Thinking…';
-  try { $('askA').textContent = (await post('/api/ask', {question: q})).answer; } catch (e) { $('askA').textContent = e.message; }
+  const q = $('askQ').value.trim(); if (!q) return; $('askA').textContent = I18N.t('Thinking…');
+  try { $('askA').textContent = (await post('/api/ask', {question: q, lang: I18N.lang})).answer; } catch (e) { $('askA').textContent = e.message; }
 }
-async function reviewNow() { $('review').textContent = 'Claude is writing your review…'; try { const r = await post('/api/review'); $('review').textContent = r.date + '\n\n' + r.text; } catch (e) { $('review').textContent = e.message; } }
+async function reviewNow() { $('review').textContent = I18N.t('Claude is writing your review…'); try { const r = await post('/api/review?lang=' + I18N.lang); $('review').textContent = r.date + '\n\n' + r.text; } catch (e) { $('review').textContent = e.message; } }
 async function renderInsights() {
-  const rv = await api('/api/review'); $('review').textContent = rv.text ? rv.date + '\n\n' + rv.text : 'The first review arrives Sunday at 20:00 KST (needs ANTHROPIC_API_KEY).';
+  const rv = await api('/api/review'); $('review').textContent = rv.text ? rv.date + '\n\n' + rv.text : I18N.t('The first review arrives Sunday at 20:00 KST (needs ANTHROPIC_API_KEY).');
   const mc = await api('/api/montecarlo');
   $('mc').innerHTML = mc.error ? `<div class="empty">Needs at least 10 closed trades (have ${mc.trades}). Until then: <code>python -m app.backtest --walkforward --montecarlo</code></div>` :
     `<p class="mut" style="font-size:13px;margin-bottom:8px">${mc.sims.toLocaleString()} random re-orderings of your ${mc.trades} trades.</p><div class="grid2">` +
@@ -601,7 +602,7 @@ function renderEtrade(et) {
   $('etState').innerHTML = et.connected ? '<span class="up">connected' + (et.env === 'sandbox' ? ' (sandbox)' : '') + '</span>' : '<span class="dn">not logged in today</span>';
   $('etLoginBtn').style.display = et.connected ? 'none' : ''; $('etOutBtn').style.display = et.connected ? '' : 'none';
   if (et.connected) $('etStep2').style.display = 'none';
-  if (et.connected && et.expires_utc) $('etMsg').textContent = 'Good until ' + new Date(et.expires_utc).toLocaleString([], {weekday: 'short', hour: '2-digit', minute: '2-digit'});
+  if (et.connected && et.expires_utc) $('etMsg').textContent = 'Good until ' + new Date(et.expires_utc).toLocaleString(LOC, {weekday: 'short', hour: '2-digit', minute: '2-digit'});
   else if (et.error) $('etMsg').textContent = et.error;
 }
 async function etLogin() {
@@ -689,7 +690,7 @@ async function renderUpdates() {
   if (d.previous && !d.pending) h += `<div class="btns" style="margin-top:10px"><button class="small danger" onclick="undoUpdate()">Undo last update</button></div>` +
     `<div class="sub" style="font-size:12px">Goes back to: <span data-notr>${esc(d.previous.subject)}</span></div>`;
   $('updBody').innerHTML = h;
-  $('updMsg').innerHTML = d.message && !d.pending ? `<span class="mut" data-notr>${esc(d.message)}</span>` : '';
+  $('updMsg').innerHTML = d.message && !d.pending ? `<span class="mut">${esc(d.message)}</span>` : '';
 }
 async function approveUpdate() {
   const w = (await api('/api/deploy')).waiting || [];

@@ -85,6 +85,7 @@ class CodeBody(BaseModel):
 
 class AskBody(BaseModel):
     question: str
+    lang: str = "en"                  # "ko": Claude answers in Korean
 
 
 def _client_ip(req: Request) -> str:
@@ -517,7 +518,7 @@ def build_app(cfg: Config | None = None, engine: Engine | None = None, run_loop:
         from .ask import ask
         try:
             stats = variants_view() if app_variants else None
-            return {"answer": ask(engine, body.question, stats)}
+            return {"answer": ask(engine, body.question, stats, lang=body.lang)}
         except ValueError as ex:
             raise HTTPException(400, str(ex))
         except Exception as ex:
@@ -717,10 +718,10 @@ def build_app(cfg: Config | None = None, engine: Engine | None = None, run_loop:
         return store.get("weekly_review") or {}
 
     @app.post("/api/review", dependencies=[Depends(auth)])
-    def weekly_review_now():
+    def weekly_review_now(lang: str = "en"):
         if engine.ai.client is None:
             raise HTTPException(400, "ANTHROPIC_API_KEY is not set")
-        text = engine.monitor.run_review()
+        text = engine.monitor.run_review(lang="ko" if lang == "ko" else "en")
         if not text:
             raise HTTPException(502, "the review failed — see the activity log")
         return store.get("weekly_review")
