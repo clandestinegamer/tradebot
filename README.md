@@ -238,11 +238,10 @@ ETF flow data comes from *The Commoner Bitcoin ETF Tracker by TFTC* (tftc.io/bit
 
 | Broker | How stops are watched |
 |---|---|
-| Upbit | Live price feed (WebSocket): every trade is checked, so a stop reacts within seconds, day or night |
-| Coinbase, Binance | Price checked every 10 seconds, around the clock (no live feed yet) |
+| Upbit, Coinbase, Binance | Live price feed (WebSocket): every trade is checked, so a stop or trailing stop reacts within seconds, day or night. If a feed drops or goes quiet for a minute, those coins are checked every 10 seconds until it's back |
 | E*TRADE, KIS | Price checked every 10 seconds while the market is open |
 
-On Coinbase and Binance a stop can therefore fire up to about 10 seconds after the price crosses it, and the sell is a market order, so in a fast drop the fill can be below the stop. The once-a-minute loop still handles everything else.
+The sell is a market order, so in a fast drop the fill can be below the stop. The once-a-minute loop still handles everything else.
 
 **Unfilled US orders.** If a US limit order hasn't filled after 20 seconds, the bot re-prices it 0.5% further, up to 2 times, then cancels whatever is left. You get an alert either way. (`[execution] us_retries`, `us_step_pct`)
 
@@ -367,7 +366,7 @@ A walk-forward test tries every combination of settings on one stretch of histor
 - Long history requests take a while. KIS mock accounts allow about 2 calls per second, and 1,000 daily candles take around 10 calls.
 - The bot only manages positions it opened itself. It doesn't touch other holdings in your accounts.
 - In live mode, the dashboard cash figure is Upbit KRW, Binance USDT, Coinbase USD, E*TRADE cash and the KIS KRW deposit (dollar amounts converted to won). USD cash held at KIS isn't counted.
-- Coinbase and Binance stops are checked every 10 seconds, not on a live feed, and no stop orders are placed at either exchange (see Safety net).
+- No stop orders are placed at Coinbase or Binance; stops are watched by the bot on their live price feeds (see Safety net).
 
 ## Files
 
