@@ -30,7 +30,7 @@ def is_usd(market: str) -> bool:
 
 def is_us_stock(market: str) -> bool:
     return market in US_STOCK_MARKETS
-VALID_STRATEGIES = {"trend_rsi", "vol_breakout", "dip_buy", "auto"}
+VALID_STRATEGIES = {"trend_rsi", "vol_breakout", "dip_buy", "auto", "confluence"}
 
 
 @dataclass

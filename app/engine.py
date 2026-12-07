@@ -293,7 +293,8 @@ class Engine:
 
         # 2) strategy
         strat = self.strategies[s.key]
-        candles, forming = self.data.candles(s, self.cfg.history_bars)
+        # slow strategies (confluence) need more history than the default history_bars
+        candles, forming = self.data.candles(s, max(self.cfg.history_bars, strat.min_bars + 5))
         if strat.uses_forming_bar:
             df, bar_id = candles, str(candles.index[-1])
         else:

@@ -48,6 +48,13 @@ GRIDS = {
         "adx_switch": [15, 20, 25],
         "long_ma": [0, 200],
     },
+    "confluence": {
+        "min_votes": [4, 5],
+        "entry_len": [72, 168],
+        "exit_len": [120, 360],
+        "atr_scale": [5, 15],
+        "er_min": [0, 0.15],
+    },
     "dip_buy": {
         "rsi_entry": [5, 10, 15],
         "exit_ma": [5, 10],
@@ -608,7 +615,7 @@ def main() -> None:
     ap.add_argument("--market", default="binance", choices=["binance", "coinbase", "upbit", "kis_kr", "kis_us", "etrade"])
     ap.add_argument("--exchange", default="NASD")
     ap.add_argument("--interval", default="day")
-    ap.add_argument("--strategy", default="trend_rsi", choices=["trend_rsi", "vol_breakout", "dip_buy", "auto"])
+    ap.add_argument("--strategy", default="trend_rsi", choices=["trend_rsi", "vol_breakout", "dip_buy", "auto", "confluence"])
     ap.add_argument("--bars", type=int, default=1000, help="candles of history to fetch")
     ap.add_argument("--walkforward", action="store_true", help="tune on past data, score on unseen data")
     ap.add_argument("--folds", type=int, default=4)
