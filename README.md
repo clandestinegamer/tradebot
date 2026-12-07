@@ -225,7 +225,7 @@ ETF flow data comes from *The Commoner Bitcoin ETF Tracker by TFTC* (tftc.io/bit
 
 ## 7. Safety net
 
-**Real-time stops.** Crypto positions are watched on Upbit's live price feed, so a stop reacts within seconds, day or night. Stock positions are checked every 10 seconds while the market is open. The once-a-minute loop still handles everything else.
+**Real-time stops.** Crypto positions are watched on each exchange's live price feed (Upbit, Coinbase and Binance), so a stop or trailing stop reacts within seconds, day or night. If a feed drops or goes quiet for a minute, those coins are checked every 10 seconds until it's back. Stock positions are checked every 10 seconds while the market is open. The once-a-minute loop still handles everything else.
 
 **Unfilled US orders.** If a US limit order hasn't filled after 20 seconds, the bot re-prices it 0.5% further, up to 2 times, then cancels whatever is left. You get an alert either way. (`[execution] us_retries`, `us_step_pct`)
 

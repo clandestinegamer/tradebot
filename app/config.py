@@ -112,7 +112,7 @@ class ExecutionCfg:
     stale_seconds: int = 300         # skip buys if the last trade price is older than this
     us_retries: int = 2              # unfilled US limit order: re-price this many times…
     us_step_pct: float = 0.5         # …moving the limit this much further each time, then cancel the rest
-    fast_stops: bool = True          # real-time stop checks (Upbit live feed; KIS positions every 10 s)
+    fast_stops: bool = True          # real-time stop checks (crypto live feeds; stock positions every 10 s)
     pdt_guard: bool = True           # US stocks: no new buys after 3 same-day round trips in 5 days (<$25k rule)
 
 

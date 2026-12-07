@@ -56,7 +56,7 @@ kr_order_type      = "best_limit"  # KRX: 최유리지정가 (fills at the best 
 stale_seconds      = 300      # skip buys if the latest trade price is more than 5 min old
 us_retries         = 2        # unfilled US limit order: re-price twice…
 us_step_pct        = 0.5      # …0.5% further each time, then cancel whatever is left
-fast_stops         = true     # real-time stops: Upbit live price feed; Binance and stocks every 10 s
+fast_stops         = true     # real-time stops: Upbit/Coinbase/Binance live price feeds; stocks every 10 s
 
 [alerts]                      # Telegram / KakaoTalk keys go in .env
 trades = true                 # message on every buy and sell
