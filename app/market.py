@@ -93,8 +93,16 @@ class MarketData:
         return None
 
     def etrade_live_quotes(self) -> bool:
-        """Use E*TRADE's own quotes when today's login is active; otherwise Yahoo's (paper mode)."""
-        return bool(self.etrade and self.etrade.connected)
+        """Ask E*TRADE for quotes only with today's login on a live key. The sandbox answers with
+        sample data, not market prices, so a sandbox login keeps using Yahoo."""
+        return bool(self.etrade and self.etrade.connected and self.etrade.env == "live")
+
+    def _etrade_quote(self, s: SymbolCfg):
+        """E*TRADE's real-time (last, age, bid, ask), or None to use Yahoo: not logged in on a live key,
+        or E*TRADE sent a delayed quote (no real-time market data agreement signed)."""
+        if not self.etrade_live_quotes():
+            return None
+        return self._memo("etquote", (s.symbol,), lambda: self.etrade.realtime_quote(s.symbol))
 
     def price_age(self, s: SymbolCfg) -> float | None:
         if self.demo:
@@ -106,7 +114,8 @@ class MarketData:
         if s.market == "coinbase":
             return self.coinbase.ticker(s.symbol)[1]
         if s.market == "etrade":
-            return (self.etrade if self.etrade_live_quotes() else self.yahoo).ticker(s.symbol)[1]
+            q = self._etrade_quote(s)
+            return q[1] if q else self.yahoo.ticker(s.symbol)[1]
         return None  # KIS quotes carry no trade time; stale KIS data is caught by the candle-date check
 
     def spread_pct(self, s: SymbolCfg) -> float | None:
@@ -120,9 +129,10 @@ class MarketData:
             elif s.market == "coinbase":
                 bid, ask = self.coinbase.quote(s.symbol)
             elif s.market == "etrade":
-                if not self.etrade_live_quotes():
-                    return None   # Yahoo has no live bid/ask
-                bid, ask = self.etrade.quote(s.symbol)
+                q = self._etrade_quote(s)
+                if not q:
+                    return None   # Yahoo has no live bid/ask, and a delayed one would mislead
+                bid, ask = q[2], q[3]
             elif s.market == "kis_kr":
                 bid, ask = self.kis.kr_quote(s.symbol)
             else:
@@ -134,7 +144,7 @@ class MarketData:
         return (ask - bid) / ((ask + bid) / 2) * 100
 
     fx_rates = None  # set to an FXRates instance for live USD/KRW
-    CACHE_TTL = {"price": 5.0, "candles": 20.0, "daily": 3600.0}
+    CACHE_TTL = {"price": 5.0, "candles": 20.0, "daily": 3600.0, "etquote": 5.0}
 
     def _memo(self, kind: str, key: tuple, fn):
         ttl = self.CACHE_TTL[kind] if not self.demo else min(self.CACHE_TTL[kind], 2.0)
@@ -259,7 +269,8 @@ class MarketData:
         if s.market == "coinbase":
             return self.coinbase.price(s.symbol)
         if s.market == "etrade":
-            return (self.etrade if self.etrade_live_quotes() else self.yahoo).price(s.symbol)
+            q = self._etrade_quote(s)
+            return q[0] if q else self.yahoo.price(s.symbol)
         if s.market == "kis_kr":
             return self.kis.kr_price(s.symbol)
         return self.kis.us_price(s.symbol, s.exchange)

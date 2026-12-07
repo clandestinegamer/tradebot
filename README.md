@@ -81,7 +81,7 @@ Coinbase's Advanced Trade fees for small accounts are high (about 1.2% per trade
 
 **E*TRADE (US stocks: AAPL, SPY in the default watchlist)**
 
-Paper trading needs no keys: daily history and prices come free from Yahoo Finance. E*TRADE's API has no price history, so Yahoo supplies it in live mode too.
+Paper trading needs no keys: daily history and prices come free from Yahoo Finance. E*TRADE's API has no price history, so Yahoo supplies it in live mode too. Current prices come from E*TRADE only when you're logged in with a production key and E*TRADE sends real-time quotes; a sandbox key, or delayed quotes (no real-time market data agreement signed in your E*TRADE account), keep the bot on Yahoo prices.
 1. Sign in at **developer.etrade.com** with your E*TRADE login and request an API key. You get a **sandbox** key first (fake data, for testing); a **production** key needs E*TRADE's API agreement.
 2. Put them in `.env` as `ETRADE_CONSUMER_KEY` and `ETRADE_CONSUMER_SECRET`, with `ETRADE_ENV=sandbox` (or `live` for the production key). If you have more than one account, also set `ETRADE_ACCOUNT_ID` (the account number shown in E*TRADE).
 3. **Log in once a day** in the app: Settings → E*TRADE → Log in, sign in on E*TRADE's page, and paste the short code it shows. E*TRADE ends the connection every night at midnight New York time (2 PM in Korea), so in live mode stock trading pauses until you log in; the app reminds you. Paper mode doesn't need the login.

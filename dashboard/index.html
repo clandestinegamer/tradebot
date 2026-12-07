@@ -211,6 +211,7 @@
         2. E*TRADE shows a short code. Copy it, come back here and paste it below.</p>
         <input id="etCode" autocomplete="off" autocapitalize="characters" placeholder="Verification code">
         <button class="small" style="margin-top:6px" onclick="etVerify()">Connect</button></div>
+      <p class="mut" style="font-size:13px" id="etQuotes"></p>
       <div class="err" id="etMsg"></div></div>
     <div class="card" id="paperCard"><h2>Paper account</h2>
       <p class="mut" style="font-size:13px" data-i18n="reset_help">Start the practice account over: closes nothing at a broker, just wipes paper positions and trade history and resets the cash. Useful after switching exchange. Type <b>RESET</b> to confirm.</p>
@@ -604,6 +605,10 @@ function renderEtrade(et) {
   if (et.connected) $('etStep2').style.display = 'none';
   if (et.connected && et.expires_utc) $('etMsg').textContent = 'Good until ' + new Date(et.expires_utc).toLocaleString(LOC, {weekday: 'short', hour: '2-digit', minute: '2-digit'});
   else if (et.error) $('etMsg').textContent = et.error;
+  $('etQuotes').textContent = !et.connected ? ''
+    : et.env === 'sandbox' ? 'Sandbox key: E*TRADE only sends sample prices, so the bot keeps using Yahoo prices.'
+    : et.quote_status && !et.realtime ? 'E*TRADE is sending delayed prices, so the bot uses Yahoo prices instead. To get real-time prices, sign the market data agreement in your E*TRADE account.'
+    : '';
 }
 async function etLogin() {
   try { const r = await post('/api/etrade/login'); $('etLink').href = r.url; $('etStep2').style.display = ''; $('etMsg').textContent = ''; }
