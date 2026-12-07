@@ -316,7 +316,108 @@ class AutoSwitch:
         return sig
 
 
-STRATEGIES = {"trend_rsi": TrendRSI, "vol_breakout": VolBreakout, "dip_buy": DipBuy, "auto": AutoSwitch}
+class Confluence:
+    """Slow trend confluence, on CLOSED candles: several independent trend signals must agree before a buy.
+
+    Built for high-fee venues (Coinbase ≈1.2% a side): it trades rarely and aims at multi-day moves, because
+    short-horizon rules give up their edge to fees (see docs/combined-signals.md for the research).
+
+    Votes (each is "up" or not; lengths are in candles, so 24 ≈ 1 day on hourly candles):
+      1. 7-day momentum:   close above its value mom_short candles ago
+      2. 30-day momentum:  close above its value mom_long candles ago
+      3. trend line:       close above its trend_ema-candle EMA
+      4. EMA stack:        fast EMA (trend_ema/4) above the trend EMA
+      5. money flow:       more volume on up candles than on down candles over mom_short candles
+    BUY  when ≥ min_votes agree AND price breaks above the highest high of the last entry_len candles
+         (a fresh breakout, so it doesn't buy every candle of a long trend) AND the trend is clean:
+         Kaufman efficiency ratio over mom_short candles ≥ er_min (filters choppy, back-and-forth markets).
+    SELL when votes drop to exit_votes or fewer, or price closes below the lowest low of the last exit_len
+         candles (a Donchian exit). The engine's stop-loss and trailing stop still apply.
+    Stops: the engine places stops at a multiple of the ATR a strategy reports. Hourly ATR is tiny next to
+    Coinbase fees, so this strategy reports atr_scale × hourly ATR — wider stops that suit multi-day trades.
+    """
+
+    name = "confluence"
+    uses_forming_bar = False
+    DEFAULTS = dict(mom_short=168, mom_long=720, trend_ema=480, min_votes=5, exit_votes=2,
+                    entry_len=168, exit_len=240, er_min=0.0, atr_scale=10.0)
+
+    def __init__(self, **params):
+        _check(params, self.DEFAULTS)
+        p = {**self.DEFAULTS, **params}
+        self.mom_short, self.mom_long, self.trend_ema = int(p["mom_short"]), int(p["mom_long"]), int(p["trend_ema"])
+        self.min_votes, self.exit_votes = int(p["min_votes"]), int(p["exit_votes"])
+        self.entry_len, self.exit_len = int(p["entry_len"]), int(p["exit_len"])
+        self.er_min, self.atr_scale = float(p["er_min"]), float(p["atr_scale"])
+        self.params = p
+        self.min_bars = max(self.mom_long, self.trend_ema, self.entry_len, self.exit_len) + 10
+
+    def prepare(self, candles: pd.DataFrame) -> Prepared:
+        df = add_all(candles, max(2, self.trend_ema // 4), self.trend_ema)
+        c, n = df["close"], self.mom_short
+        signed_vol = df["volume"].where(c > c.shift(1), 0.0) - df["volume"].where(c < c.shift(1), 0.0)
+        df["flow"] = signed_vol.rolling(n, min_periods=n).sum()
+        df["mom_s"] = c / c.shift(n) - 1
+        df["mom_l"] = c / c.shift(self.mom_long) - 1
+        df["er"] = (c - c.shift(n)).abs() / c.diff().abs().rolling(n, min_periods=n).sum()
+        df["hh"] = df["high"].rolling(self.entry_len, min_periods=self.entry_len).max().shift(1)
+        df["ll"] = df["low"].rolling(self.exit_len, min_periods=self.exit_len).min().shift(1)
+        return Prepared(df)
+
+    def evaluate(self, candles: pd.DataFrame, position: Position | None, live_price: float,
+                 progress: float | None = None) -> Signal:
+        if len(candles) < self.min_bars:
+            return Signal("HOLD", f"warming up ({len(candles)}/{self.min_bars} candles)")
+        p = self.prepare(candles)
+        return self.decide(p, len(p) - 1, position, live_price, progress)
+
+    def votes(self, r: dict) -> list[str]:
+        up = []
+        if r["mom_s"] > 0:
+            up.append("7d momentum")
+        if r["mom_l"] > 0:
+            up.append("30d momentum")
+        if r["close"] > r["ema_slow"]:
+            up.append("above trend line")
+        if r["ema_fast"] > r["ema_slow"]:
+            up.append("EMAs stacked")
+        if r["flow"] > 0:
+            up.append("buying volume")
+        return up
+
+    def decide(self, p: Prepared, i: int, position: Position | None, live_price: float,
+               progress: float | None = None) -> Signal:
+        if i + 1 < self.min_bars:
+            return Signal("HOLD", f"warming up ({i + 1}/{self.min_bars} candles)")
+        last = p.row(i)
+        snap = _snapshot(last)
+        if any(math.isnan(_num(last[k])) for k in ("mom_s", "mom_l", "flow", "er", "hh", "ll", "atr")):
+            return Signal("HOLD", "indicators not ready", snapshot=snap)
+        a = last["atr"] * self.atr_scale
+        up = self.votes(last)
+        snap.update(votes=len(up), er=round(last["er"], 3), breakout_level=round(last["hh"], 4),
+                    exit_level=round(last["ll"], 4))
+
+        if position:
+            if len(up) <= self.exit_votes:
+                return Signal("SELL", f"trend faded: only {len(up)}/5 signals still up", live_price, a, snap)
+            if last["close"] < last["ll"]:
+                return Signal("SELL", f"closed below the {self.exit_len}-candle low", live_price, a, snap)
+            return Signal("HOLD", f"holding: {len(up)}/5 signals up", live_price, a, snap)
+
+        if not last["close"] > last["hh"]:
+            return Signal("HOLD", f"no breakout ({len(up)}/5 signals up)", live_price, a, snap)
+        why = f"broke the {self.entry_len}-candle high with {len(up)}/5 signals up ({', '.join(up) or 'none'})"
+        if len(up) < self.min_votes:
+            return _filtered(f"{why}, but {self.min_votes} are needed", live_price, a, snap)
+        if self.er_min and last["er"] < self.er_min:
+            return _filtered(f"{why}, but the trend is choppy (efficiency {last['er']:.2f} < {self.er_min:g})",
+                             live_price, a, snap)
+        return Signal("BUY", why, live_price, a, snap)
+
+
+STRATEGIES = {"trend_rsi": TrendRSI, "vol_breakout": VolBreakout, "dip_buy": DipBuy, "auto": AutoSwitch,
+              "confluence": Confluence}
 
 
 def get_strategy(name: str, params: dict | None = None):

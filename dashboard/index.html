@@ -201,7 +201,7 @@
       <details><summary>Add a symbol</summary>
         <input id="ns_symbol" placeholder="Symbol (e.g. SOLUSDT, 000660, MSFT)">
         <select id="ns_market"><option value="coinbase">Coinbase (crypto, USD — e.g. BTC-USD)</option><option value="etrade">E*TRADE (US stock)</option><option value="binance">Binance (crypto, USDT)</option><option value="upbit">Upbit (crypto, KRW)</option><option value="kis_kr">KRX (Korean stock)</option><option value="kis_us">US stock (KIS)</option></select>
-        <select id="ns_strategy"><option value="trend_rsi">Trend following (rides uptrends)</option><option value="vol_breakout">Breakout (quick trades on sudden jumps)</option><option value="dip_buy">Buy the dip (buys short drops, sells the bounce)</option><option value="auto">Auto (picks trend or dip by itself)</option></select>
+        <select id="ns_strategy"><option value="trend_rsi">Trend following (rides uptrends)</option><option value="vol_breakout">Breakout (quick trades on sudden jumps)</option><option value="dip_buy">Buy the dip (buys short drops, sells the bounce)</option><option value="auto">Auto (picks trend or dip by itself)</option><option value="confluence">Slow trend confluence (few trades, built for high fees)</option></select>
         <select id="ns_interval"><option value="day">Daily candles</option><option value="60m">Hourly candles (crypto only)</option><option value="240m">4-hourly candles (crypto only)</option></select>
         <select id="ns_exchange"><option value="NASD">NASDAQ</option><option value="NYSE">NYSE</option><option value="AMEX">AMEX / Arca</option></select>
         <div class="switch"><span>Inverse ETF (only bought when the market is falling)</span><input type="checkbox" id="ns_inverse"></div>
@@ -292,13 +292,14 @@ const LOC = I18N.lang === 'ko' ? 'ko-KR' : [];               // dates in Korean 
 const when = iso => iso ? new Date(iso).toLocaleString(LOC, {month:'short', day:'numeric', hour:'2-digit', minute:'2-digit'}) : '—';
 const MKT = {upbit: 'Upbit', binance: 'Binance', coinbase: 'Coinbase', kis_kr: 'KRX', kis_us: 'US', etrade: 'E*TRADE'};
 // Plain language: friendly names for the bot's codes, and short explanations shown when you tap a dotted word.
-const STRAT = {trend_rsi: 'Trend following', vol_breakout: 'Breakout', dip_buy: 'Buy the dip', auto: 'Auto (trend or dip)'};
+const STRAT = {trend_rsi: 'Trend following', vol_breakout: 'Breakout', dip_buy: 'Buy the dip', auto: 'Auto (trend or dip)', confluence: 'Slow trend confluence'};
 const IVL = {day: 'daily', '60m': 'hourly', '240m': '4-hourly'};
 const GLOSS = {
   's:trend_rsi': 'Buys when a price is rising steadily and has just paused, and sells when the rise ends. Rides uptrends; sits out choppy markets.',
   's:vol_breakout': 'Buys when the price suddenly jumps past its usual daily range on strong volume, and sells at the start of the next candle. Short, quick trades.',
   's:dip_buy': 'Buys a sharp short drop while the longer trend is still up, and sells on the bounce. Works best in sideways markets.',
   's:auto': 'Picks for itself: Trend following when the market is trending, Buy the dip when it is moving sideways.',
+  's:confluence': 'Buys only when five trend signals agree and the price breaks its 1-week high, then holds for days or weeks. Few trades, so fees and Claude reviews stay low.',
   'From peak': 'How far your account is below the highest value it has reached.',
   'Open risk': 'How much you would lose in total if every open position hit its stop-loss at the same time.',
   'In USD': 'How much of your account is in US dollars (US stocks and dollar crypto), so the won–dollar rate changes its value.',
@@ -500,7 +501,8 @@ async function renderSettings() {
   $('riskForm').innerHTML = Object.entries(SET.risk).map(([k, v]) => `<div class="field"><span>${labels[k][0]}<small>${labels[k][1]} · ${SET.ranges[k][0]}–${SET.ranges[k][1]}</small></span><input type="number" step="any" id="r_${k}" value="${v}"></div>`).join('');
   $('sw_regime').checked = SET.regime_enabled; $('sw_ai').checked = SET.ai_enabled;
   $('sw_sig').checked = SET.signals_enabled; $('sw_rank').checked = SET.ranking_enabled;
-  $('symForm').innerHTML = SET.symbols.map((s, i) => `<div class="item"><div class="top"><span>${esc(s.symbol)} <span class="mut" style="font-weight:400">${MKT[s.market]} · ${strat(s.strategy)} · ${ivl(s.interval)}</span></span>
+  $('symForm').innerHTML = SET.symbols.map((s, i) => `<div class="item"><div class="top"><span>${esc(s.symbol)} <span class="mut" style="font-weight:400">${MKT[s.market]} · ${strat(s.strategy)} · ${ivl(s.interval)}</span>
+      <select onchange="setStrat(${i}, this.value)" style="width:auto;margin-left:6px" title="Change strategy">${Object.entries(STRAT).map(([k, n]) => `<option value="${k}" ${k === s.strategy ? 'selected' : ''}>${n}</option>`).join('')}</select></span>
       <input type="checkbox" ${s.enabled ? 'checked' : ''} onchange="toggleSym(${i}, this.checked)" style="width:auto;transform:scale(1.3)"></div>
       <div class="sub">${Object.keys(s.params || {}).length ? 'params ' + esc(JSON.stringify(s.params)) : 'default settings'} ${SET.held.includes(s.market + ':' + s.symbol) ? '· <b>position open</b>' : `· <a href="#" style="color:var(--dn)" onclick="removeSym(${i});return false">remove</a>`}</div></div>`).join('');
   const s = ST;
@@ -522,6 +524,7 @@ async function saveSettings(body, errEl) {
 }
 function saveRisk() { const risk = {}; Object.keys(SET.risk).forEach(k => risk[k] = parseFloat($('r_' + k).value)); saveSettings({risk, regime_enabled: $('sw_regime').checked, ai_enabled: $('sw_ai').checked,
   signals_enabled: $('sw_sig').checked, ranking_enabled: $('sw_rank').checked}, 'riskErr'); }
+function setStrat(i, k) { const syms = SET.symbols.map(s => ({...s})); if (syms[i].strategy === k) return; syms[i].strategy = k; syms[i].params = {}; saveSettings({symbols: syms}, 'symErr'); }
 function toggleSym(i, on) { const syms = SET.symbols.map(s => ({...s})); syms[i].enabled = on; saveSettings({symbols: syms}, 'symErr'); }
 function removeSym(i) { if (!confirm('Remove ' + SET.symbols[i].symbol + ' from the watchlist?')) return; const syms = SET.symbols.filter((_, j) => j !== i); saveSettings({symbols: syms}, 'symErr'); }
 function addSymbol() {

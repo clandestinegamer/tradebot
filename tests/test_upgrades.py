@@ -347,3 +347,47 @@ def test_journal_chart_and_tax_endpoint():
         assert ch.status_code == 200 and len(ch.json()["close"]) > 50
         csv = c.get("/api/export/tax.csv", headers=h)
         assert csv.status_code == 200 and "KRW-TEST" in csv.text
+
+
+def test_confluence_needs_agreement_and_a_breakout():
+    from app.config import VALID_STRATEGIES
+    from app.backtest import GRIDS, expand_grid
+    from app.models import Position
+    from app.strategies import Confluence, get_strategy
+    assert "confluence" in VALID_STRATEGIES and expand_grid("confluence")
+    small = dict(mom_short=10, mom_long=30, trend_ema=20, entry_len=10, exit_len=10)
+    s = get_strategy("confluence", small)
+    rng = np.random.default_rng(3)
+    base = 100 * np.exp(np.linspace(0, 0.4, 80) + rng.normal(0, 0.003, 80))
+    up = candles_from(np.r_[base, base[-1] * 1.05])  # steady uptrend, then a fresh high
+    sig = s.evaluate(up, None, float(up["close"].iloc[-1]))
+    assert sig.action == "BUY", sig.reason
+    assert sig.atr > 0 and sig.snapshot["votes"] == 5
+    # same rules, stops reported at atr_scale × the hourly ATR
+    wide = Confluence(**small, atr_scale=4).evaluate(up, None, 1.0)
+    narrow = Confluence(**small, atr_scale=1).evaluate(up, None, 1.0)
+    assert wide.atr == pytest.approx(4 * narrow.atr)
+    # no fresh breakout → no buy
+    flat = candles_from(np.r_[base, base[-1] * 0.99])
+    assert s.evaluate(flat, None, 1.0).action == "HOLD"
+    # a downtrend never buys, and an open position is sold once the trend breaks
+    down = candles_from(100 * np.exp(np.linspace(0, -0.4, 81)))
+    assert s.evaluate(down, None, 1.0).action == "HOLD"
+    pos = Position("k", "s", "coinbase", 1, 100, 0, 0, "", str(down.index[-5]))
+    assert s.evaluate(down, pos, 1.0).action == "SELL"
+    # decisions use closed candles only: the full-history row equals the truncated-history decision
+    p = s.prepare(up)
+    assert s.decide(p, len(p) - 2, None, 1.0).reason == s.evaluate(up.iloc[:-1], None, 1.0).reason
+
+
+def test_engine_loads_enough_history_for_slow_strategies():
+    from app.strategies import Confluence
+    eng, _ = make_engine(np.linspace(100, 120, 900))
+    s = eng.cfg.symbols[0]
+    eng.strategies[s.key] = Confluence()
+    asked = []
+    real = eng.data.candles
+    eng.data.candles = lambda sym, count=200: (asked.append(count), real(sym, count))[1]
+    eng.data.i = 900
+    eng.tick()
+    assert asked and max(asked) >= Confluence().min_bars > eng.cfg.history_bars
