@@ -16,6 +16,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel
 
+from .ai_budget import AIBudget
 from .ai_review import AIReviewer
 from .alerts import Notifier
 from .brokers.binance import BinanceClient
@@ -61,14 +62,22 @@ def build_engine(cfg: Config, store: Store | None = None, ai_client=None, notifi
     data.fx_rates = fx
     ex = LiveExecutor(cfg, upbit, kis, binance, fx=fx.usd_krw, coinbase=coinbase, etrade=etrade)         if cfg.is_live else PaperExecutor(cfg, store)
     ai = AIReviewer(cfg.ai, s.anthropic_key, client=ai_client)
+    ai.budget = AIBudget(store, cfg.ai)
     notifier = notifier or Notifier(s, store, cfg.alerts.error_cooldown_minutes)
-    return Engine(cfg, store, data, ex, ai, notifier=notifier, fx=fx)
+    engine = Engine(cfg, store, data, ex, ai, notifier=notifier, fx=fx)
+    ai.budget.notify = engine.notify
+    return engine
 
 
 class LoginBody(BaseModel):
     token: str
     code: str = ""
     device: str = ""
+
+
+class TopupBody(BaseModel):
+    usd: float
+    note: str = ""
 
 
 class KillBody(BaseModel):
@@ -463,6 +472,7 @@ def build_app(cfg: Config | None = None, engine: Engine | None = None, run_loop:
             "usd": e.usd_exposure(),
             "weekend_crypto": is_crypto_weekend(),
             "momentum_scores": store.get("momentum_scores") if c.ranking.enabled else None,
+            "ai_budget": e.ai.budget.summary(equity, start, e._usdkrw()) if e.ai.budget else None,
         }
 
     @app.get("/api/trades", dependencies=[Depends(auth)])
@@ -627,6 +637,15 @@ def build_app(cfg: Config | None = None, engine: Engine | None = None, run_loop:
     def tick():
         runner.poke() if runner.is_alive() else engine.tick()
         return {"ok": True}
+
+    @app.post("/api/ai-budget/topup", dependencies=[Depends(auth)])
+    def ai_topup(body: TopupBody):
+        if not engine.ai.budget:
+            raise HTTPException(400, "Claude budget tracking is off")
+        try:
+            return {"topups": engine.ai.budget.add_topup(body.usd, body.note)}
+        except ValueError as ex:
+            raise HTTPException(400, str(ex))
 
     @app.post("/api/kill", dependencies=[Depends(auth)])
     def kill(body: KillBody):

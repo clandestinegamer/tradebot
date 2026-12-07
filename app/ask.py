@@ -80,6 +80,8 @@ def ask(engine, question: str, variants: list | None = None, count: bool = True,
         raise ValueError("ask a question")
     if engine.ai.client is None:
         raise ValueError("ANTHROPIC_API_KEY is not set")
+    if engine.ai.budget and engine.ai.budget.used_up():
+        raise ValueError(f"Claude budget of ${engine.ai.budget.added_usd():,.2f} is used up")
     day = datetime.now(timezone.utc).date().isoformat()
     used = engine.store.get(f"ask_count:{day}") or 0
     if count and used >= DAILY_LIMIT:
@@ -90,4 +92,5 @@ def ask(engine, question: str, variants: list | None = None, count: bool = True,
         model=engine.cfg.ai.model, max_tokens=1200, system=SYSTEM,
         messages=[{"role": "user", "content": f"<bot_data>\n{build_context(engine, variants)}\n</bot_data>\n\n"
                                               f"Question: {question[:1000]}" + (KOREAN if lang == "ko" else "")}])
+    engine.ai.track(msg, "question" if count else "weekly review")
     return "".join(getattr(b, "text", "") for b in msg.content).strip()

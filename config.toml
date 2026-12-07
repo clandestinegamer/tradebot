@@ -104,6 +104,9 @@ model      = "claude-sonnet-5-5"
 web_search = true             # let Claude check recent news before approving
 fail_open  = false            # if Claude can't be reached: false = skip the buy, true = buy anyway
 min_confidence = 0.55         # approvals below this confidence are treated as rejections
+budget_usd = 20               # first amount put on the Anthropic API key (add later top-ups on the Overview)
+spent_before_usd = 0          # anything Claude already spent before tracking started (see console.anthropic.com)
+stop_at_budget = false        # true = stop calling Claude once the budget is used up (new buys are then skipped)
 
 [signals]                     # market-condition filters — each can only block or shrink buys
 enabled = true

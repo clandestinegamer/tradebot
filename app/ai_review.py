@@ -44,6 +44,7 @@ class AIReviewer:
     def __init__(self, cfg: AICfg, api_key: str, client=None):
         self.cfg = cfg
         self.client = client
+        self.budget = None   # AIBudget: logs what each call costs
         if client is None and cfg.enabled and api_key:
             import anthropic
             self.client = anthropic.Anthropic(api_key=api_key)
@@ -58,6 +59,8 @@ class AIReviewer:
             return Review("skipped", 1.0, "AI review disabled in config")
         if self.client is None:
             return self._fail("ANTHROPIC_API_KEY is not set")
+        if self.budget and self.budget.used_up():
+            return self._fail(f"Claude budget of ${self.budget.added_usd():,.2f} is used up")
 
         venue = {"upbit": "Upbit (Korean crypto exchange, KRW pairs)", "binance": "Binance (crypto, USDT pairs)",
                  "coinbase": "Coinbase (crypto, USD pairs)", "kis_kr": "KRX (Korean stock)",
@@ -83,6 +86,7 @@ class AIReviewer:
                     raise
                 kwargs.pop("tools")  # retry without web search if the tool isn't available
                 msg = self.client.messages.create(**kwargs)
+            self.track(msg, "buy review")
             text = "".join(getattr(b, "text", "") for b in msg.content)
             d = _parse(text)
             decision = str(d.get("decision", "")).lower()
@@ -95,6 +99,13 @@ class AIReviewer:
             return Review(decision, conf, why)
         except Exception as e:  # network, auth, parse errors
             return self._fail(f"{type(e).__name__}: {e}")
+
+    def track(self, msg, purpose: str) -> None:
+        if self.budget:
+            try:
+                self.budget.record(msg, purpose)
+            except Exception:
+                pass  # counting cost must never break a trade decision
 
     def _fail(self, why: str) -> Review:
         if self.cfg.fail_open:
