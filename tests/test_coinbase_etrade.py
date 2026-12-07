@@ -169,6 +169,7 @@ class FakeETrade:
 
     def __init__(self, shares=0):
         self.calls, self.shares, self.orders, self.fill = [], shares, [], True
+        self.quote_status = "REALTIME"
 
     def _answer(self, method, url, params=None, headers=None, data=None):
         p = urlparse(url)
@@ -180,7 +181,7 @@ class FakeETrade:
         if p.path in ("/oauth/renew_access_token", "/oauth/revoke_access_token"):
             return Resp(None, text="Access Token has been renewed")
         if p.path.startswith("/v1/market/quote/"):
-            return Resp({"QuoteResponse": {"QuoteData": [{"All": {
+            return Resp({"QuoteResponse": {"QuoteData": [{"quoteStatus": self.quote_status, "All": {
                 "lastTrade": 190.5, "bid": 190.4, "ask": 190.6, "timeOfLastTrade": int(time.time()) - 3}}]}})
         if p.path == "/v1/accounts/list.json":
             return Resp({"AccountListResponse": {"Accounts": {"Account": [
@@ -311,7 +312,8 @@ class FakeYahoo:
 
 def test_etrade_symbols_use_yahoo_until_logged_in():
     y = FakeYahoo()
-    et = ETradeClient("ck", "cs", session=FakeETrade())
+    s_et = FakeETrade()
+    et = ETradeClient("ck", "cs", "live", session=s_et)
     md = MarketData(Config(symbols=[]), yahoo=y, etrade=et, calendar=object())
     s = SymbolCfg("AAPL", "etrade", "day")
     assert md.price(s) == 188.0 and md.spread_pct(s) is None                  # paper: no login needed
@@ -321,6 +323,40 @@ def test_etrade_symbols_use_yahoo_until_logged_in():
     et.finish_login("ABC12")
     md._cache.clear()
     assert md.price(s) == 190.5 and md.spread_pct(s) == pytest.approx(0.105, abs=0.001)
+    assert md.price_age(s) < 60 and et.status()["realtime"]
+
+
+def test_etrade_sandbox_login_keeps_yahoo_prices():
+    """The sandbox only sends sample data, so its quotes must never price paper trades."""
+    y = FakeYahoo()
+    s_et = FakeETrade()
+    et = ETradeClient("ck", "cs", "sandbox", session=s_et)
+    md = MarketData(Config(symbols=[]), yahoo=y, etrade=et, calendar=object())
+    s = SymbolCfg("AAPL", "etrade", "day")
+    et.start_login()
+    et.finish_login("ABC12")
+    assert et.connected
+    assert md.price(s) == 188.0 and md.price_age(s) == 5.0 and md.spread_pct(s) is None
+    assert not any(c[1].startswith("/v1/market/quote/") for c in s_et.calls)
+
+
+def test_etrade_delayed_quotes_fall_back_to_yahoo():
+    """Without the real-time market data agreement E*TRADE sends 15-minute-old quotes; using them
+    would make every buy look stale, so the bot uses Yahoo until they turn real-time."""
+    y = FakeYahoo()
+    s_et = FakeETrade()
+    s_et.quote_status = "DELAYED"
+    et = ETradeClient("ck", "cs", "live", session=s_et)
+    md = MarketData(Config(symbols=[]), yahoo=y, etrade=et, calendar=object())
+    s = SymbolCfg("AAPL", "etrade", "day")
+    et.start_login()
+    et.finish_login("ABC12")
+    assert md.price(s) == 188.0 and md.price_age(s) == 5.0 and md.spread_pct(s) is None
+    st = et.status()
+    assert st["quote_status"] == "DELAYED" and not st["realtime"]
+    s_et.quote_status = "REALTIME"
+    md._cache.clear()
+    assert md.price(s) == 190.5
 
 
 def test_engine_pauses_etrade_in_live_mode_until_login_and_counts_day_trades():

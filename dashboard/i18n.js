@@ -123,6 +123,8 @@
     'E*TRADE needs you to log in once a day (the connection ends every night at midnight New York time, 2 PM in Korea). Paper trading doesn\'t need it: it uses free delayed prices.': 'E*TRADE는 하루에 한 번 로그인이 필요합니다 (연결은 매일 밤 뉴욕 시간 자정, 한국 시간 오후 2시에 끊깁니다). 모의투자에는 필요 없습니다: 무료 지연 시세를 사용합니다.',
     'E*TRADE symbols trade on paper with free delayed prices. To use your real account, the E*TRADE keys have to be added to the server first.': 'E*TRADE 종목은 무료 지연 시세로 모의투자합니다. 실제 계좌를 쓰려면 먼저 서버에 E*TRADE 키를 추가해야 합니다.',
     'Log in to E*TRADE': 'E*TRADE 로그인', 'Disconnect': '연결 해제', 'Verification code': '인증 코드', 'Connect': '연결',
+    'Sandbox key: E*TRADE only sends sample prices, so the bot keeps using Yahoo prices.': '샌드박스 키: E*TRADE는 샘플 시세만 보내므로 봇은 계속 Yahoo 시세를 사용합니다.',
+    'E*TRADE is sending delayed prices, so the bot uses Yahoo prices instead. To get real-time prices, sign the market data agreement in your E*TRADE account.': 'E*TRADE가 지연 시세를 보내고 있어 봇은 대신 Yahoo 시세를 사용합니다. 실시간 시세를 받으려면 E*TRADE 계정에서 시장 데이터 약관에 서명하세요.',
     'connected': '연결됨', 'connected (sandbox)': '연결됨 (샌드박스)', 'not logged in today': '오늘 로그인 안 됨', 'Disconnected.': '연결이 해제되었습니다.',
     // paper account, nav
     'Paper account': '모의투자 계좌', 'Start paper account over': '모의투자 계좌 초기화', 'Done — fresh paper account.': '완료 — 새 모의 계좌가 준비되었습니다.',
