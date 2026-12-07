@@ -6,7 +6,7 @@
 trading_mode = "paper"        # "paper" = simulated fills with real prices | "live" = real orders
 data_source  = "live"         # "live" = real exchange prices | "demo" = synthetic prices (no keys needed)
 loop_seconds = 60             # how often the bot checks the markets
-starting_cash_krw = 10000000  # paper account starting balance (₩10M)
+starting_cash_krw = 70000     # paper account starting balance (₩70,000 ≈ $50 at usd_krw)
 usd_krw = 1400                # FX rate used to value US stocks in KRW (paper accounting / sizing)
 history_bars = 300            # candles loaded per check (the 200-candle long-term filter needs 210+)
 live_capital_krw = 0          # small-live start: in live mode the bot only uses this much (e.g. 500000); 0 = all
@@ -30,7 +30,7 @@ stop_loss_atr        = 2.0    # initial stop-loss distance in ATRs below entry
 trail_atr            = 3.0    # trailing stop: follows the highest price at this many ATRs below (0 = off)
 breakeven_r          = 1.0    # once up 1× the initial risk, move the stop to break-even (0 = off)
 take_profit_atr      = 0      # fixed take-profit in ATRs (0 = none — let the trailing stop ride winners)
-min_order_krw        = 10000  # Binance minimum is about $5 (Upbit ₩5,000)
+min_order_krw        = 1500   # ≈ $1, the Coinbase minimum (Binance needs ~$5 = 7000, Upbit ₩5,000)
 
 [fees]                        # estimates, per side, in % — check your own fee schedule
 upbit  = 0.05
