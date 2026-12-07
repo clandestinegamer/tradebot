@@ -62,6 +62,7 @@ Run the tests with `pytest -q`.
 | **Stops** | Each buy starts with a stop 2 × ATR below entry. Once the price is up by that same distance (+1R), the stop moves to break-even. After that it trails 3 × ATR below the highest price. There's no fixed take-profit, so winners can keep running. The bot checks stops every minute. |
 | **Risk** (`app/risk.py`) | Each position is capped at 10% of equity. A trade can lose at most 1% of equity if its stop is hit. At most 5 positions and 10 buys per day. New buys stop for the day after a 3% drawdown. **Sells are never blocked.** |
 | **Claude** (`app/ai_review.py`) | Claude looks at each buy and checks recent news. It can only **approve or veto**. It never starts a trade or changes the size. If Claude can't be reached, the buy is skipped. |
+| **Claude cost vs profit** (`app/ai_budget.py`) | Every Claude call is logged with its tokens and an estimated price. The Overview shows how much you have put on the API key, how much Claude has used, the paper account's profit or loss in dollars, and the total after paying for Claude. You get a message at 50%, 80% and 100% of the budget. Record top-ups on the same card. |
 
 All limits are in `config.toml`.
 
@@ -373,6 +374,7 @@ A walk-forward test tries every combination of settings on one stretch of histor
 ```
 app/strategies.py  rules (trend, breakout, dip)   app/risk.py       position sizing & limits
 app/engine.py      the trading loop               app/ai_review.py  Claude veto
+                                                  app/ai_budget.py  Claude cost vs profit
 app/shadow.py      what blocked trades would do   app/monitor.py    auto-pause, summary, checks, re-test
 app/market.py      prices, regime, order guards   app/calendars.py  exchange holidays
 app/brokers/       Coinbase, Binance, Upbit, E*TRADE, KIS (+ Yahoo history)

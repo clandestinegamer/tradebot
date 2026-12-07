@@ -36,6 +36,7 @@
   .tag{font-size:11px;font-weight:700;padding:1px 6px;border-radius:5px;margin-right:6px}
   .tag.BUY{background:#1a3a24;color:var(--up)} .tag.SELL{background:#3d1d1f;color:var(--dn)} .tag.veto{background:#3a2e12;color:var(--warn)}
   .empty{color:var(--mut);font-size:14px}
+  .bar{height:8px;border-radius:99px;background:#0d1117;margin:8px 0 4px;overflow:hidden} .bar div{height:100%;width:0;background:var(--acc)}
   nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:#0d1117ee;backdrop-filter:blur(8px);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
   nav button{flex:1;background:none;border:0;border-radius:0;color:var(--mut);padding:14px 2px;font-size:12.5px}
   nav button.on{color:var(--acc)}
@@ -114,6 +115,22 @@
       <svg class="spark" id="spark" viewBox="0 0 300 70" preserveAspectRatio="none"></svg>
       <div class="err" id="lastErr"></div>
       <div class="err" id="etBanner"></div>
+    </div>
+    <div class="card" id="aiCostCard" style="display:none">
+      <h2><span>Claude cost vs profit</span><span class="mut">in US dollars</span></h2>
+      <div class="row"><span>Put on API key <b id="acAdded">—</b></span><span>Claude used <b id="acSpent">—</b></span><span>Left <b id="acLeft">—</b></span></div>
+      <div class="bar"><div id="acBar"></div></div>
+      <div class="row"><span>Account started <b id="acStart">—</b></span><span>Now worth <b id="acNow">—</b></span><span>Profit / loss <b id="acPnl">—</b></span></div>
+      <div class="sub" style="margin-top:10px">Total profit after paying for Claude</div>
+      <div class="big" id="acNet">—</div>
+      <div class="sub" id="acSay"></div>
+      <div class="sub mut" id="acAll"></div>
+      <details style="margin-top:10px"><summary class="mut" style="cursor:pointer;font-size:13px">Added money to the API key? Record it here</summary>
+        <div style="display:flex;gap:8px;margin-top:8px"><input id="acAmt" type="number" min="1" step="1" placeholder="$ amount" style="flex:1"><button class="small" onclick="addTopup()">Add</button></div>
+        <div class="err" id="acMsg"></div>
+        <div id="acTopups" style="margin-top:6px"></div>
+      </details>
+      <div class="sub mut" style="margin-top:8px">Claude's cost is worked out from Anthropic's prices for every call. Check the real balance now and then at console.anthropic.com → Billing.</div>
     </div>
     <div class="card" id="controlsCard">
       <h2><span>Controls</span><span id="ai"></span></h2>
@@ -370,6 +387,7 @@ function render(s) {
   $('orisk').textContent = (+s.open_risk_pct).toFixed(1) + '%';
   $('usd').textContent = s.usd ? (+s.usd.pct_of_equity).toFixed(0) + '%' : '—';
   $('fxe').textContent = s.usd ? won(s.usd.fx_effect_krw) : '—'; $('fxe').className = s.usd ? cls(s.usd.fx_effect_krw) : '';
+  renderAiCost(s.ai_budget);
   $('lastErr').textContent = s.last_error ? '⚠ ' + s.last_error : '';
   const et = s.etrade || {};
   $('etBanner').textContent = et.used && et.live_mode && et.configured && !et.connected ? '🔑 E*TRADE login needed today — stock trades are paused (Settings → E*TRADE)' : '';
@@ -583,6 +601,29 @@ async function load(tabChanged) {
     if (tab === 'insights') await renderInsights();
     if (tab === 'settings' && tabChanged) await renderSettings();
   } catch (e) { if (e.message !== 'auth') $('lastErr').textContent = '⚠ ' + e.message; }
+}
+
+// Claude's API bill next to the paper account's profit, so you can see if the bot pays for its AI.
+const usd = (v, sign) => v == null ? '—' : (v < 0 ? '-$' : sign && v > 0 ? '+$' : '$') + Math.abs(v).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+function renderAiCost(b) {
+  $('aiCostCard').style.display = b ? '' : 'none'; if (!b) return;
+  $('acAdded').textContent = usd(b.added_usd);
+  $('acSpent').textContent = usd(b.spent_usd) + (b.used_pct != null ? ` (${(+b.used_pct).toFixed(0)}%)` : '');
+  $('acLeft').textContent = usd(b.left_usd); $('acLeft').className = b.used_pct >= 80 ? 'dn' : '';
+  $('acBar').style.width = Math.min(b.used_pct || 0, 100) + '%';
+  $('acBar').style.background = b.used_pct >= 80 ? 'var(--dn)' : b.used_pct >= 50 ? 'var(--warn)' : 'var(--acc)';
+  $('acStart').textContent = usd(b.start_usd); $('acNow').textContent = usd(b.equity_usd);
+  $('acPnl').textContent = usd(b.pnl_usd, true); $('acPnl').className = cls(b.pnl_usd);
+  $('acNet').textContent = usd(b.net_usd, true); $('acNet').className = 'big ' + cls(b.net_usd);
+  $('acSay').textContent = b.net_usd > 0 ? 'The bot is earning more than Claude costs.' : b.net_usd < 0 ? 'So far Claude costs more than the bot has made.' : 'Even so far.';
+  $('acAll').textContent = `Counting all ${usd(b.added_usd)} put on the API key: ${usd(b.net_after_added_usd, true)}`;
+  $('acTopups').innerHTML = (b.topups || []).map(t => `<div class="sub">${esc(t.date)} · ${usd(t.usd)}${t.note ? ' · ' + esc(t.note) : ''}</div>`).join('');
+}
+async function addTopup() {
+  const v = parseFloat($('acAmt').value);
+  if (!(v > 0)) { $('acMsg').textContent = 'Enter the amount you added, in dollars.'; return; }
+  try { await post('/api/ai-budget/topup', {usd: v}); $('acAmt').value = ''; $('acMsg').textContent = ''; load(); }
+  catch (e) { $('acMsg').textContent = e.message; }
 }
 
 async function togglePause() { await post(ST && ST.paused ? '/api/resume' : '/api/pause'); load(); }

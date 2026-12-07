@@ -102,6 +102,9 @@ class AICfg:
     web_search: bool = True
     fail_open: bool = False
     min_confidence: float = 0.55
+    budget_usd: float = 20.0         # first amount put on the Anthropic API key; later top-ups are added in the dashboard
+    spent_before_usd: float = 0.0    # Claude spend before tracking started (from console.anthropic.com)
+    stop_at_budget: bool = False     # true = stop asking Claude once the budget is used (buys are then skipped)
 
 
 @dataclass

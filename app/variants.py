@@ -68,6 +68,7 @@ def build_variants(main) -> list[tuple[str, object]]:
         store = Store(db)
         data = DataView(main.data, cfg) if isinstance(main.data, MarketData) else main.data
         ai = AIReviewer(cfg.ai, "", client=main.ai.client)
+        ai.budget = main.ai.budget   # same API key, same bill
         eng = Engine(cfg, store, data, PaperExecutor(cfg, store), ai, notifier=None, fx=main.fxr)
         eng.variant_name = v["name"]
         out.append((v["name"], eng))

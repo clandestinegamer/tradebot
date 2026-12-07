@@ -31,6 +31,9 @@ CREATE TABLE IF NOT EXISTS signals (
   outcome TEXT, snapshot TEXT);
 CREATE TABLE IF NOT EXISTS equity (ts TEXT PRIMARY KEY, equity_krw REAL, cash_krw REAL);
 CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, level TEXT, msg TEXT);
+CREATE TABLE IF NOT EXISTS ai_usage (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, purpose TEXT, model TEXT, input_tokens INTEGER,
+  output_tokens INTEGER, cache_write_tokens INTEGER, cache_read_tokens INTEGER, web_searches INTEGER, cost_usd REAL);
 """
 
 
@@ -176,6 +179,24 @@ class Store:
         with self.lock:
             rows = self.conn.execute("SELECT * FROM events ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
         return [dict(r) for r in rows]
+
+    # ── Claude usage (kept when the paper account starts over: the API bill doesn't reset) ──
+    def add_ai_usage(self, **u) -> None:
+        cols = ",".join(u)
+        with self.lock:
+            self.conn.execute(f"INSERT INTO ai_usage ({cols}) VALUES ({','.join('?' * len(u))})", tuple(u.values()))
+            self.conn.commit()
+
+    def ai_spent_usd(self) -> float:
+        with self.lock:
+            return float(self.conn.execute("SELECT COALESCE(SUM(cost_usd),0) FROM ai_usage").fetchone()[0])
+
+    def ai_usage_by_purpose(self) -> dict:
+        with self.lock:
+            rows = self.conn.execute("SELECT purpose, COUNT(*) n, SUM(cost_usd) usd, SUM(web_searches) ws "
+                                     "FROM ai_usage GROUP BY purpose").fetchall()
+        return {r["purpose"]: {"calls": r["n"], "usd": round(r["usd"] or 0, 4), "web_searches": r["ws"] or 0}
+                for r in rows}
 
     # ── shadow (hypothetical) trades ──
     def add_shadow(self, **d) -> None:
