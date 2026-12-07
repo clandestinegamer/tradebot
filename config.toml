@@ -227,15 +227,18 @@ symbol = "005930"     # Samsung Electronics
 market = "kis_kr"
 interval = "day"
 strategy = "trend_rsi"
+enabled = false       # off for now: Coinbase-only paper test
 
 [[symbols]]
 symbol = "AAPL"
 market = "etrade"
 interval = "day"
 strategy = "trend_rsi"
+enabled = false       # off for now: Coinbase-only paper test
 
 [[symbols]]
 symbol = "SPY"        # S&P 500 ETF
 market = "etrade"
 interval = "day"
 strategy = "trend_rsi"
+enabled = false       # off for now: Coinbase-only paper test
