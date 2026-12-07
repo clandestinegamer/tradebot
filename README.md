@@ -2,26 +2,35 @@
 
 A bot that runs on a small cloud server and trades:
 
-- **Crypto** on **Upbit**: KRW pairs, around the clock
-- **Korean stocks** (KOSPI/KOSDAQ) and **US stocks** through **Korea Investment & Securities (KIS Developers)**
+- **Crypto**, around the clock, on **Coinbase** (USD pairs, the default), **Binance** (USDT pairs) or **Upbit** (KRW pairs)
+- **US stocks** through **E*TRADE** (the default) or **Korea Investment & Securities (KIS Developers)**
+- **Korean stocks** (KOSPI/KOSDAQ) through **KIS**
 
-You watch and control it from the **TradeBot Android app** (`android/`) on your phone. The trading itself runs on the server, so it keeps going when your phone is off.
+You only need keys for the brokers you trade on; paper mode needs none. Price history for E*TRADE symbols comes from Yahoo Finance.
+
+You watch and control it from the **TradeBot Android app** (`android/`) on your phone, the **Windows app** (`windows/`) or any browser, in English or 한국어. The trading itself runs on the server, so it keeps going when your phone is off.
 
 ```
- every minute ─► prices (Upbit / KIS) ─► rules (EMA trend + RSI, or breakout)
+ every minute ─► prices (Coinbase / Binance / Upbit / E*TRADE / KIS)
+                                          ▼
+                    rules (EMA trend + RSI, breakout or dip-buy)
                                           │ BUY?
                                           ▼
               filters: trend strength (ADX) · long-term trend · volume
                                           ▼
-              market regime: is BTC / KOSPI 200 / S&P 500 in an uptrend?
+      market regime: is BTC / KOSPI 200 / S&P 500 in an uptrend?
                                           ▼
-                          risk check (size, daily loss, max positions)
+         market conditions: VIX · Fed/CPI days · ETF flows · funding
+                                          ▼
+              risk check (size, daily loss, max positions, total risk)
                                           ▼
                     Claude review: news & red flags ─► approve / veto
                                           ▼
                      order (paper simulation  or  real broker)
                                           ▼
-              SQLite log ─► dashboard on your phone (pause · kill switch)
+     stops: checked every minute, plus every few seconds in between
+                                          ▼
+       SQLite log ─► dashboard: phone · Windows · browser (pause · kill switch)
 ```
 
 > **Read this first.** No strategy or AI can predict markets. This bot carries out rules you choose and limits losses. It does not guarantee profits. Run it in **paper mode for several weeks** before using real money, and only use money you can afford to lose. I'm not a financial advisor, and nothing here is investment advice.
@@ -171,7 +180,7 @@ To build it yourself instead: open `android/` in Android Studio, or run `./gradl
 
 To build it yourself: `dotnet publish windows/TradeBot.csproj -c Release`, then compile `windows/installer.iss` with Inno Setup 6.
 
-The dashboard's own English/한국어 switch is in **Settings → Language** (or the button at the top). Translations live in `dashboard/i18n.js`. Text written by the bot itself (trade reasons, Claude's answers) stays in English.
+The dashboard's own English/한국어 switch is in **Settings → Language** (or the button at the top). Translations live in `dashboard/i18n.js`. In Korean mode the dashboard also translates what the bot writes itself: signal reasons, skip and block reasons, exit reasons, long-term holding labels, market readings and update messages, and dates use the Korean format. **Ask Claude** and **Write one now** answer in Korean when asked from Korean mode. The scheduled Sunday weekly review and phone alerts (Telegram/KakaoTalk) stay in English.
 
 ## 5. Alerts, health checks and safety monitors
 
@@ -188,7 +197,7 @@ You'll get a message for every buy and sell, when a stop moves to break-even, on
 
 **Automatic safety checks**
 - **Auto-pause** stops new buys if equity falls 10% from its peak, or if the last 20 trades' profit factor drops below 0.8. Exits keep running, and you resume from the dashboard.
-- **Position check (live mode):** every day at 10:00 KST the bot compares what it thinks it holds with what Upbit and KIS actually hold, and alerts you on any mismatch.
+- **Position check (live mode):** every day at 10:00 KST the bot compares what it thinks it holds with what each connected broker (Coinbase, Binance, Upbit, E*TRADE, KIS) actually holds, and alerts you on any mismatch.
 - **Monthly re-test:** on the 1st of each month the walk-forward test re-runs on fresh data for every symbol. You get a pass/fail report. Results also show in **Insights** and as badges on the watchlist.
 
 **Insights tab, "Are the filters earning their keep?"** Every setup blocked by Claude, the market filter or a strategy filter is followed as if it had been taken, with the same stops. After a month or two you'll see, in R, whether each one saved you money or cost you gains. If Claude's vetoes aren't helping, turn the review off in Settings and save the API cost.
@@ -225,7 +234,14 @@ ETF flow data comes from *The Commoner Bitcoin ETF Tracker by TFTC* (tftc.io/bit
 
 ## 7. Safety net
 
-**Real-time stops.** Crypto positions are watched on each exchange's live price feed (Upbit, Coinbase and Binance), so a stop or trailing stop reacts within seconds, day or night. If a feed drops or goes quiet for a minute, those coins are checked every 10 seconds until it's back. Stock positions are checked every 10 seconds while the market is open. The once-a-minute loop still handles everything else.
+**Real-time stops.** Between the once-a-minute checks, stops are also checked faster:
+
+| Broker | How stops are watched |
+|---|---|
+| Upbit, Coinbase, Binance | Live price feed (WebSocket): every trade is checked, so a stop or trailing stop reacts within seconds, day or night. If a feed drops or goes quiet for a minute, those coins are checked every 10 seconds until it's back |
+| E*TRADE, KIS | Price checked every 10 seconds while the market is open |
+
+The sell is a market order, so in a fast drop the fill can be below the stop. The once-a-minute loop still handles everything else.
 
 **Unfilled US orders.** If a US limit order hasn't filled after 20 seconds, the bot re-prices it 0.5% further, up to 2 times, then cancels whatever is left. You get an alert either way. (`[execution] us_retries`, `us_step_pct`)
 
@@ -233,12 +249,19 @@ ETF flow data comes from *The Commoner Bitcoin ETF Tracker by TFTC* (tftc.io/bit
 
 1. On the bot server, set `GUARDIAN_TOKEN=<long random string>` in `.env` and restart.
 2. On the second machine, copy the `tradebot` folder, `pip install requests PyJWT python-dotenv`, and create a `.env` with the same `GUARDIAN_TOKEN` plus your Telegram/Kakao alert keys.
-3. Optional, so it can sell on its own: create a **separate Upbit API key** whitelisted to the second machine's IP (trading permission only, never withdrawals), and add your KIS keys.
+3. Optional, so it can sell on its own: create a **separate Upbit or Binance API key** whitelisted to the second machine's IP (trading permission only, never withdrawals), and add your KIS keys.
 4. Run `python -m app.guardian --url https://bot.yourdomain.com`. On Windows, Task Scheduler can start it at login.
 
-It copies your positions and stops every 30 seconds. If the bot can't be reached for 5 minutes, you get an alert and the guardian starts watching prices itself. When a stop is hit, it sells (if it has keys) or sends a "SELL NOW" alert. When the bot comes back, it tells you what happened. Insights shows when the guardian last checked in.
+It copies your positions and stops every 30 seconds. If the bot can't be reached for 5 minutes, you get an alert and the guardian starts watching prices itself. When a stop is hit, it sells (if it has keys) or sends a "SELL NOW" alert.
 
-*Why not stop orders at the broker?* Upbit has stop orders (예약주문) in its app, but I couldn't confirm the API can create them, and KIS doesn't offer true stop orders through its API. The guardian covers both brokers.
+| Broker | What the guardian can do |
+|---|---|
+| Upbit, Binance | Watch the price and sell, if you gave it its own key |
+| KIS | Watch the price and sell, if you gave it your KIS keys |
+| Coinbase | Watch the price only, then send "SELL NOW". Coinbase keys are locked to the bot server's IP, so sell in the Coinbase app |
+| E*TRADE | Watch the price only, then send "SELL NOW". E*TRADE needs your daily login, so sell in the E*TRADE app | When the bot comes back, it tells you what happened. Insights shows when the guardian last checked in.
+
+*Why not stop orders at the broker?* Upbit has stop orders (예약주문) in its app, but I couldn't confirm the API can create them, and KIS doesn't offer true stop orders through its API. Coinbase and Binance do offer stop orders, but the bot doesn't place them yet: their stops live in the bot like everyone else's, so the guardian (or your own eyes) is the backup if the server dies.
 
 **Nightly backups** run at 03:00 KST. They're encrypted if `TRADEBOT_PASSPHRASE` is set, the last 14 are kept, and they're sent to your Telegram chat if that's set up. They can also go anywhere with `BACKUP_COMMAND` (for example `rclone copy … gdrive:TradeBot`). To back up immediately, use Settings → Back up now. To restore, stop the bot and run `python -m app.backup restore <file>`.
 
@@ -290,7 +313,7 @@ All of these work in backtests and walk-forward, so test them there before switc
 1. **Two-step login:** run `python -m app.security totp-setup`, add the key to Google Authenticator or Authy, and put `TOTP_SECRET` in `.env`. Signing in then needs your password plus the 6-digit code.
 2. **Per-device sessions:** each phone or browser that signs in gets its own 30-day session. **Settings → Signed-in devices** shows them, and you can sign any of them out. After 5 wrong attempts from one address, that address is locked out for 15 minutes, and you're alerted after 3.
 3. **Encrypted keys on the server:** `python -m app.vault encrypt .env` creates `secrets.enc`. Delete `.env`, then start with `TRADEBOT_PASSPHRASE` set (for example `TRADEBOT_PASSPHRASE=... docker compose up -d`, typed in, not saved in a file). Anyone who copies the disk gets only encrypted data.
-4. **API keys:** Upbit keys with no withdrawal permission and an IP whitelist; KIS keys kept to this server. Change `DASHBOARD_TOKEN` if you ever get failed-login alerts you don't recognise.
+4. **API keys:** Coinbase, Binance and Upbit keys with no withdrawal or transfer permission and an IP whitelist; KIS and E*TRADE keys kept to this server. Change `DASHBOARD_TOKEN` if you ever get failed-login alerts you don't recognise.
 
 ## 12. Testing a strategy: walk-forward
 
@@ -325,9 +348,9 @@ A walk-forward test tries every combination of settings on one stretch of histor
 
 ## 14. Known limits
 
-- **Not tested against the live Upbit/KIS servers.** Endpoints follow the official docs and KIS sample code, but run paper mode with live data first to confirm every call works on your accounts.
+- **Not tested against the live Coinbase, Binance, Upbit, E*TRADE or KIS servers.** Endpoints follow each broker's official docs (and KIS sample code), but run paper mode with live data first to confirm every call works on your accounts.
 - US early-close days (1pm closes) aren't modelled, so an order near the close on those days may be rejected.
-- KIS price quotes don't include a trade time, so the stale-price guard only works for Upbit. KIS staleness is caught by the candle-date check.
+- KIS price quotes don't include a trade time, so the stale-price guard works for every broker except KIS. KIS staleness is caught by the candle-date check.
 - The portfolio backtest uses daily candles for every symbol so they line up in time.
 - The market-condition filters aren't in backtests (most of their data only exists live). Shadow mode measures them going forward.
 - The Upbit premium uses the daily ECB USD/KRW rate, so it's approximate to within the day's currency move.
@@ -342,7 +365,8 @@ A walk-forward test tries every combination of settings on one stretch of histor
 - In backtests, the `vol_breakout` volume filter sees the whole breakout candle's volume. Live, it only sees volume so far, so backtests of that strategy are slightly optimistic.
 - Long history requests take a while. KIS mock accounts allow about 2 calls per second, and 1,000 daily candles take around 10 calls.
 - The bot only manages positions it opened itself. It doesn't touch other holdings in your accounts.
-- In live mode, the dashboard cash figure is Upbit KRW plus the KIS KRW deposit. USD cash isn't counted.
+- In live mode, the dashboard cash figure is Upbit KRW, Binance USDT, Coinbase USD, E*TRADE cash and the KIS KRW deposit (dollar amounts converted to won). USD cash held at KIS isn't counted.
+- No stop orders are placed at Coinbase or Binance; stops are watched by the bot on their live price feeds (see Safety net).
 
 ## Files
 
@@ -351,7 +375,8 @@ app/strategies.py  rules (trend, breakout, dip)   app/risk.py       position siz
 app/engine.py      the trading loop               app/ai_review.py  Claude veto
 app/shadow.py      what blocked trades would do   app/monitor.py    auto-pause, summary, checks, re-test
 app/market.py      prices, regime, order guards   app/calendars.py  exchange holidays
-app/brokers/       Upbit + KIS API                app/execution.py  paper vs live orders
+app/brokers/       Coinbase, Binance, Upbit, E*TRADE, KIS (+ Yahoo history)
+app/execution.py   paper vs live orders
 app/alerts.py      Telegram / KakaoTalk / ping    app/security.py   2-step login, sessions
 app/vault.py       encrypted secrets              app/tax.py        tax CSV        app/fx.py  USD/KRW
 app/signals.py     market-condition filters        app/longterm.py   core, DCA, grid
@@ -359,7 +384,12 @@ app/variants.py    side-by-side paper accounts     app/ask.py        Ask Claude 
 app/realtime.py    real-time stop checks           app/guardian.py   backup stop-keeper (2nd machine)
 app/backup.py      nightly backups / restore
 app/backtest.py    backtest, walk-forward, portfolio, dual momentum, grid
-app/server.py      API + dashboard server         dashboard/        phone UI       config.toml  settings
-android/           the Android app (Java)         .github/workflows/ci.yml  tests, release branch, APK
-deploy/            server auto-updater
+app/server.py      API + dashboard server         app/demo.py       fake prices for demo/preview
+dashboard/         the dashboard (phone, PC)      dashboard/i18n.js English/한국어 text and bot-message patterns
+config.toml        settings                       config.demo.toml  demo/preview settings
+android/           the Android app (Java)         windows/          the Windows app (C#, WebView2) + installer
+.github/workflows/ci.yml  tests, moves `staging`, publishes the Android and Windows app releases
+deploy/            server auto-updater, preview copy, Approve/Undo, app download
+docker-compose.yml          the live bot + Caddy   docker-compose.preview.yml  the preview copy
+tests/             pytest suite
 ```
