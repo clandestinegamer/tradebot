@@ -216,13 +216,21 @@ class CoinbaseClient:
 
     def buy_limit_post_only(self, symbol: str, qty: float, limit: float) -> str:
         """Resting limit buy that is only ever a MAKER (rejected instead of filling at once). Returns the order id."""
+        return self._limit_post_only(symbol, "BUY", qty, limit)
+
+    def sell_limit_post_only(self, symbol: str, qty: float, limit: float) -> str:
+        """Resting limit sell that is only ever a MAKER. Returns the order id."""
+        return self._limit_post_only(symbol, "SELL", qty, limit)
+
+    def _limit_post_only(self, symbol: str, side: str, qty: float, limit: float) -> str:
         q = self.floor_qty(symbol, qty)
         if q <= 0:
             raise CoinbaseError(f"{symbol}: quantity {qty} is below the minimum step")
         tick = float(self.symbol_info(symbol).get("price_step") or 0.01)
-        px = math.floor(limit / tick + 1e-9) * tick
+        # round AWAY from the market so a post-only order is never rejected for crossing the spread
+        px = (math.floor(limit / tick + 1e-9) if side == "BUY" else math.ceil(limit / tick - 1e-9)) * tick
         dec = max(0, -int(math.floor(math.log10(tick)))) if tick < 1 else 0
-        body = {"client_order_id": str(uuid.uuid4()), "product_id": symbol, "side": "BUY",
+        body = {"client_order_id": str(uuid.uuid4()), "product_id": symbol, "side": side,
                 "order_configuration": {"limit_limit_gtc": {
                     "base_size": f"{q:.10f}".rstrip("0").rstrip("."), "limit_price": f"{px:.{dec}f}",
                     "post_only": True}}}

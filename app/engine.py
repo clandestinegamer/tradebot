@@ -291,7 +291,12 @@ class Engine:
             if s.inverse and self.data.regime(s.market)[0]:
                 self._sell(s, pos, price, fx, "market turned back up — closing the inverse (falling-market) position")
                 return
+            if self.pending_sell(s.key):   # an exit is already resting as a limit sell
+                self._check_maker_sell(s, pos, price, fx)
+                return
             self._scale(s, self.store.position(s.key), price, fx)
+        elif self.pending_sell(s.key):     # position gone (closed by hand?): drop the leftover order
+            self.store.set(f"maker_sell:{s.key}", None)
 
         # resting limit buy from an earlier signal: filled, still waiting, or expired
         if not pos and self._check_maker(s, price, fx):
@@ -320,7 +325,10 @@ class Engine:
             self.store.add_signal(s.key, "BUY", sig.reason, "filtered", sig.snapshot)
             self.shadow.record(s, "filtered", sig, price, bar_id, "filtered")
         if sig.action == "SELL" and pos:
-            self._sell(s, pos, price, fx, sig.reason)
+            if self._maker_exit_on(s):
+                self._place_maker_sell(s, pos, price, fx, sig.reason)
+            else:
+                self._sell(s, pos, price, fx, sig.reason)
         elif sig.action == "BUY" and not pos and s.enabled:
             if strat.uses_forming_bar and self.store.get(f"entered_bar:{s.key}") == bar_id:
                 return  # one breakout entry per candle
@@ -346,6 +354,9 @@ class Engine:
                 self._sell(s, pos, price, fx, f"{kind} hit ({_fmt(price)} ≤ {_fmt(pos.stop)}) [real-time]")
             elif pos.target > 0 and price >= pos.target:
                 self._sell(s, pos, price, fx, f"take-profit hit ({_fmt(price)} ≥ {_fmt(pos.target)}) [real-time]")
+            elif self.pending_sell(key):
+                self._trail(s, pos, price)
+                self._check_maker_sell(s, pos, price, fx)
             else:
                 self._trail(s, pos, price)
         finally:
@@ -524,6 +535,62 @@ class Engine:
             self.store.event(f"{s.symbol}: {why}")
         return False
 
+    # ── maker exits ──────────────────────────────────────────────────
+    # A strategy SELL ("trend faded", "closed below the 10-day low"…) isn't an emergency, so with
+    # [execution] maker_exits it rests as a post-only LIMIT sell a hair ABOVE the price for up to
+    # maker_wait_minutes. Filled: the exit pays the maker fee (~0.6%) instead of the taker fee (~1.2%).
+    # Not filled: the order is cancelled and the position is sold at the market, so an exit is never skipped.
+    # Stops, trailing stops and take-profits always sell at the market at once, and a stop hit while a
+    # limit sell rests cancels it first.
+    def _maker_exit_on(self, s: SymbolCfg) -> bool:
+        supported = getattr(self.ex, "maker_supported", None)
+        return bool(self.cfg.execution.maker_orders and self.cfg.execution.maker_exits and supported and supported(s)
+                    and hasattr(self.ex, "place_maker_sell"))
+
+    def pending_sell(self, key: str) -> dict | None:
+        return self.store.get(f"maker_sell:{key}")
+
+    def _place_maker_sell(self, s: SymbolCfg, pos: Position, price: float, fx: float, reason: str) -> None:
+        ex = self.cfg.execution
+        limit = price * (1 + ex.maker_offset_pct / 100)
+        try:
+            order_id = self.ex.place_maker_sell(s, pos.qty, limit, fx)
+        except Exception as e:   # e.g. post-only rejected because the price jumped through it: just sell now
+            self.store.event(f"{s.symbol}: limit sell not placed ({e}) — selling at market")
+            return self._sell(s, pos, price, fx, reason)
+        now = time.time()
+        self.store.set(f"maker_sell:{s.key}", {"order_id": order_id, "qty": pos.qty, "limit": limit, "price": price,
+                                               "placed": now, "expires": now + ex.maker_wait_minutes * 60,
+                                               "reason": reason})
+        self.store.event(f"{s.symbol}: limit sell {pos.qty:g} @ {_fmt(limit)} placed ({reason}) — "
+                         f"waiting up to {ex.maker_wait_minutes} min for a maker fill, then market")
+
+    def _check_maker_sell(self, s: SymbolCfg, pos: Position, price: float, fx: float) -> None:
+        """Fill, keep, or give up on a resting limit sell (giving up = market sell of whatever is left)."""
+        o = self.pending_sell(s.key)
+        if not o:
+            return
+        state, fill = self.ex.poll_maker_sell(s, o, price, fx)
+        if state == "filled" and fill and fill.ok:
+            self.store.set(f"maker_sell:{s.key}", None)
+            self._record_sell(s, pos, fill, o["price"], fx, o["reason"] + " [limit sell, maker fee]")
+        elif state == "dead" or time.time() >= o["expires"]:
+            mins = self.cfg.execution.maker_wait_minutes
+            self._sell(s, pos, price, fx, o["reason"] + f" [limit sell not filled in {mins} min, sold at market]")
+
+    def _cancel_maker_sell(self, s: SymbolCfg, pos: Position, fx: float) -> Position | None:
+        """Cancel the resting limit sell; record any part of it that filled. Returns what's still held."""
+        o = self.pending_sell(s.key)
+        self.store.set(f"maker_sell:{s.key}", None)
+        try:
+            fill = self.ex.cancel_maker_sell(s, o, fx)
+        except Exception as e:
+            self.store.event(f"{s.symbol}: couldn't cancel limit sell — {e}", "error")
+            fill = None
+        if fill and fill.ok:
+            self._record_sell(s, pos, fill, o["price"], fx, o["reason"] + " [limit sell, part filled]")
+        return self.store.position(s.key)
+
     def _alloc_mult(self, s: SymbolCfg) -> tuple[float, str]:
         """Risk multiplier from the symbol's latest monthly re-test."""
         a = self.cfg.allocation
@@ -626,11 +693,19 @@ class Engine:
             self.store.save_position(pos)
 
     def _sell(self, s: SymbolCfg, pos: Position, price: float, fx: float, reason: str, qty: float | None = None) -> None:
+        if self.pending_sell(s.key):   # a stop (or anything else) beats a resting limit sell: pull it first
+            pos = self._cancel_maker_sell(s, pos, fx)
+            if pos is None:
+                return
+            qty = None
         fill = self.ex.sell(s, qty if qty else pos.qty, price, fx)
         if not fill.ok:
             self.store.event(f"{s.symbol}: SELL failed — {fill.message}", "error")
             self.notify(f"🚨 {s.symbol} SELL FAILED: {fill.message}\nCheck the broker app now.", key=f"sellfail:{s.key}")
             return
+        self._record_sell(s, pos, fill, price, fx, reason)
+
+    def _record_sell(self, s: SymbolCfg, pos: Position, fill, price: float, fx: float, reason: str) -> None:
         buy = next((t for t in self.store.trades(500) if t["key"] == s.key and t["side"] == "BUY"), None)
         buy_fx = fx if not is_usd(s.market) else ((buy or {}).get("fx_usdkrw") or fx)
         cost_basis = fill.qty * pos.avg_price * buy_fx

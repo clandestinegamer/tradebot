@@ -67,6 +67,8 @@ fast_stops         = true     # real-time stops: Upbit/Coinbase/Binance live pri
 maker_orders       = true     # Coinbase buys rest as post-only LIMIT orders: maker fee (~0.6%) instead of taker (~1.2%)
 maker_wait_minutes = 30       # …cancelled if the price doesn't come back to it within 30 min (that trade is skipped)
 maker_offset_pct   = 0.05     # …placed 0.05% below the price at the signal
+maker_exits        = true     # strategy sells ("trend faded") rest as limit sells 0.05% ABOVE the price at the maker fee;
+                              # not filled in maker_wait_minutes → sold at market. Stops/targets always sell at market.
 
 [alerts]                      # Telegram / KakaoTalk keys go in .env
 trades = true                 # message on every buy and sell

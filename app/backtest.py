@@ -75,9 +75,13 @@ class MakerSim:
     """Maker-first BUYS in a backtest, like the bot's [execution] maker_orders. fee: maker fee per side (fraction).
     offset: how far below the signal price the limit buy rests, as a fraction. It fills only if that bar trades
     THROUGH the limit (low < limit); otherwise the order expires and the trade is missed. Sells, stops and
-    targets stay market orders at the taker fee."""
+    targets stay market orders at the taker fee.
+    exits=True: strategy SELL signals ("trend faded" etc.) also rest as post-only limit SELLS `offset` ABOVE the
+    price. Filled if that bar trades through it; if not, the bot gives up and sells at the market (taker fee) at
+    the bar's close, so an exit is never skipped. Stops, trailing stops and targets stay market orders."""
     fee: float
     offset: float = 0.0005
+    exits: bool = False
 
 
 def expand_grid(strategy: str) -> list[dict]:
@@ -129,6 +133,7 @@ class SymbolSim:
         self.partial_done, self.adds = False, 0
         self.maker_in = False
         self.missed = 0          # maker mode: buy orders that expired unfilled
+        self.missed_exits = 0    # maker exits: limit sells that didn't fill and fell back to a market sell
 
     @property
     def min_bars(self) -> int:
@@ -224,6 +229,17 @@ class SymbolSim:
         self.missed += 1
         return None
 
+    def exit_signal(self, i: int, px: float, why: str) -> float:
+        """A strategy SELL at bar i. Maker exits: a post-only limit sell `offset` above px, filled if the bar's high
+        trades through it, else a market sell at the bar's close (the order waited and gave up). Returns cash."""
+        if self.maker and self.maker.exits and not self.strat.uses_forming_bar:
+            limit = px * (1 + self.maker.offset)
+            if self.h[i] > limit:
+                return self.close(limit, i, why + " [limit sell]", maker=True)
+            self.missed_exits += 1
+            return self.close(self.c[i], i, why + " [limit sell not filled, sold at market]")
+        return self.close(px, i, why)
+
     def enter(self, i: int, px: float, plan, reason: str = "", maker: bool = False) -> float:
         """Buy per the risk plan; returns cash spent (net of any same-bar stop-out). maker=True: px is a filled
         limit price (no slippage, maker fee)."""
@@ -272,7 +288,7 @@ def run_backtest(candles: pd.DataFrame, strategy_name: str, market: str, risk: R
         cash += sim.scale(i, cash)
         sig, px = sim.signal(i)
         if sig.action == "SELL" and sim.pos:
-            cash += sim.close(px, i, sig.reason)   # sells stay market orders (taker), like the bot
+            cash += sim.exit_signal(i, px, sig.reason)   # market sell, or a limit sell with maker exits on
         elif sig.action == "BUY" and sim.pos is None:
             allowed = (regime is None or not getattr(sim.strat, "use_regime", True)
                        or regime.get(_date_key(sim.idx[i]), True))
@@ -298,6 +314,7 @@ def run_backtest(candles: pd.DataFrame, strategy_name: str, market: str, risk: R
         res["curve"] = curve
     if maker:
         res["maker_missed"] = sim.missed
+        res["maker_exit_missed"] = sim.missed_exits
     return res
 
 
@@ -325,7 +342,7 @@ def run_portfolio(specs: list[dict], risk: RiskCfg, cash: float = 10_000_000,
             sim = sims[key]
             sig, px = sim.signal(i)
             if sig.action == "SELL" and sim.pos:
-                cash += sim.close(px, i, sig.reason)
+                cash += sim.exit_signal(i, px, sig.reason)
                 marks[key] = 0.0
             elif sig.action == "BUY" and sim.pos is None:
                 intents.append((key, i, sig, px))
