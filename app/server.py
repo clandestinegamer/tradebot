@@ -494,6 +494,13 @@ def build_app(cfg: Config | None = None, engine: Engine | None = None, run_loop:
         step = max(1, len(rows) // 300)  # keep the chart light on phones
         return rows[::step] + ([rows[-1]] if rows and (len(rows) - 1) % step else [])
 
+    @app.get("/api/scorecard", dependencies=[Depends(auth)])
+    def scorecard_view(range: str = "7d"):
+        from .scorecard import scorecard
+        e = engine
+        eq = e.equity_krw()
+        return scorecard(store, eq, store.get("start_equity") or eq, e._usdkrw(), range)
+
     @app.get("/api/conditions", dependencies=[Depends(auth)])
     def conditions():
         return engine.signals.status()

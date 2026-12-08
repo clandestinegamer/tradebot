@@ -35,6 +35,12 @@
     'Please sign in.': '로그인해 주세요.', 'Sign-in failed': '로그인 실패',
     // header / overview
     'PAPER': '모의투자', 'PAPER · DEMO DATA': '모의투자 · 데모 데이터', 'LIVE': '실거래',
+    // scoreboard
+    'Your bot is worth': '봇 평가금액', 'In won': '원화', 'sold up': '이익 매도', 'sold down': '손실 매도', 'now': '지금',
+    'Win rate,': '승률,', 'the honest way': '정직하게 보기', 'Profit after fees': '수수료 뒤 수익', 'Fees paid': '낸 수수료',
+    'Avg win / avg loss': '평균 이익 / 평균 손실', 'Per trade': '거래당', 'Last closed trades, after fees': '최근 청산 거래 (수수료 뒤)',
+    'since the start': '시작 이후', 'in the last 24 hours': '최근 24시간', 'in the last 7 days': '최근 7일', 'in the last 30 days': '최근 30일',
+    'average profit per trade, after fees': '수수료 뒤 거래당 평균 수익', 'The chart fills in as the bot runs': '봇이 돌아가면 차트가 채워집니다',
     'Equity': '평가금액', 'Today': '오늘', 'Total': '누적', 'From peak': '고점 대비', 'Cash': '현금',
     'Open risk': '보유 위험', 'In USD': '달러 비중', 'FX effect': '환율 효과', 'not enough data yet': '아직 데이터가 부족합니다',
     'Claude cost vs profit': 'Claude 비용 대비 수익', 'in US dollars': '미국 달러 기준',

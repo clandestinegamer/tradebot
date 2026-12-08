@@ -78,6 +78,42 @@
   .lang{font-size:12px;padding:4px 9px;border-radius:99px;font-weight:600}
   .langrow{display:flex;justify-content:flex-end}
   @media (min-width:760px){ main,header{max-width:720px;margin-left:auto;margin-right:auto} nav{justify-content:center} nav button{max-width:144px} }
+  /* Scoreboard hero */
+  .hero{position:relative;overflow:hidden;padding:18px 18px 16px;border-color:#2b3a4f;background:
+    radial-gradient(120% 90% at 0% 0%,#14304d 0%,transparent 55%),radial-gradient(90% 80% at 100% 0%,#1d1840 0%,transparent 60%),linear-gradient(180deg,#121a24,#0f141b)}
+  .hero.dn-mood{background:radial-gradient(120% 90% at 0% 0%,#3a1a20 0%,transparent 55%),radial-gradient(90% 80% at 100% 0%,#1d1840 0%,transparent 60%),linear-gradient(180deg,#171418,#0f141b)}
+  .eyebrow{font-size:11.5px;font-weight:650;letter-spacing:.07em;text-transform:uppercase;color:#9fb0c3;display:flex;align-items:center;gap:6px}
+  .hero-top{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap}
+  .hero-num{font-size:44px;font-weight:760;letter-spacing:-.02em;font-variant-numeric:tabular-nums;line-height:1.1;margin-top:4px;background:linear-gradient(180deg,#fff,#c9d6e4);-webkit-background-clip:text;background-clip:text;color:transparent}
+  .hero-chg{font-size:15px;margin-top:2px;font-variant-numeric:tabular-nums}
+  .pulse{width:8px;height:8px;border-radius:50%;background:var(--up);box-shadow:0 0 0 0 #3fb95088;animation:pulse 2s infinite}
+  .pulse.paused{background:var(--warn);animation:none} .pulse.err{background:var(--dn);animation:none}
+  @keyframes pulse{0%{box-shadow:0 0 0 0 #3fb95088}70%{box-shadow:0 0 0 8px #3fb95000}100%{box-shadow:0 0 0 0 #3fb95000}}
+  .seg{display:flex;background:#0b1017cc;border:1px solid var(--line);border-radius:10px;padding:3px}
+  .seg button{background:none;border:0;padding:6px 11px;font-size:13px;color:var(--mut);border-radius:7px}
+  .seg button.on{background:#223147;color:#fff}
+  .hero-chartbox{position:relative;margin:12px -4px 0}
+  #scChart{width:100%;height:150px;display:block;overflow:visible}
+  .scdot{position:absolute;width:11px;height:11px;margin:-5.5px 0 0 -5.5px;border-radius:50%;border:2px solid #0d1117;pointer-events:none}
+  .hero-hover{position:absolute;top:0;pointer-events:none;font-size:12px;background:#0b1017ee;border:1px solid var(--line);border-radius:8px;padding:4px 8px;display:none;white-space:nowrap}
+  .hero-axis{display:flex;justify-content:space-between;gap:8px;font-size:11.5px;color:var(--mut);margin-top:4px}
+  .legend i{display:inline-block;width:8px;height:8px;border-radius:50%;margin:0 3px 0 8px;vertical-align:0}
+  .lg-b{background:var(--acc)} .lg-w{background:var(--up)} .lg-l{background:var(--dn)}
+  .hero-stats{font-size:13px;margin-top:10px}
+  .hero-split{display:grid;grid-template-columns:1fr;gap:12px;margin-top:14px}
+  .dialbox{background:#0b1017aa;border:1px solid var(--line);border-radius:12px;padding:12px}
+  #scDial{width:100%;max-width:300px;display:block;margin:4px auto 0}
+  .dial-key{display:flex;justify-content:center;gap:16px;font-size:12px;font-weight:600;color:var(--mut);margin:2px 0 6px} .dial-key i{display:inline-block;width:10px;height:3px;border-radius:2px;margin-right:5px;vertical-align:middle}
+  .dial-say{font-size:13.5px;line-height:1.45;margin-top:4px}
+  .tiles{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .tile{background:#0b1017aa;border:1px solid var(--line);border-radius:12px;padding:12px}
+  .tile-num{font-size:22px;font-weight:720;font-variant-numeric:tabular-nums;margin:4px 0 2px}
+  .tiles{grid-template-columns:1fr 1fr 1fr} .tile-main{grid-column:1/-1} .tile-main .tile-num{font-size:30px}
+  @media (max-width:520px){ .tiles{grid-template-columns:1fr 1fr} .tiles .tile:last-child{grid-column:1/-1} }
+  .tile .sub{font-size:12.5px;color:var(--mut)}
+  .streak{margin-top:6px} .streak svg{width:100%;height:52px;display:block}
+  .streak .zero{font-size:13px;color:var(--mut)}
+  @media (min-width:760px){ .hero-split{grid-template-columns:minmax(0,5fr) minmax(0,7fr)} .hero-num{font-size:54px} #scChart{height:190px} }
   /* Wide screens (PC browser, Windows app): two columns side by side. Phones keep one column in the same order. */
   .cols,.col{display:flex;flex-direction:column;gap:12px;min-width:0}
   @media (min-width:980px){
@@ -103,19 +139,38 @@
 <main>
   <!-- OVERVIEW -->
   <section class="tab on" id="t-home">
+    <!-- SCOREBOARD: the first thing you see. Balance in dollars, the chart with every trade on it,
+         and an honest win-rate dial that always shows the break-even line and the profit after fees. -->
+    <div class="card hero" id="scoreCard">
+      <div class="hero-top">
+        <div><div class="eyebrow"><span class="pulse" id="scPulse"></span>Your bot is worth <span id="tick" class="mut" style="margin-left:auto;text-transform:none;letter-spacing:0;font-weight:500"></span></div>
+          <div class="hero-num" id="scEq">—</div>
+          <div class="hero-chg"><b id="scChg">—</b> <span class="mut" id="scChgLbl"></span></div></div>
+        <div class="seg" id="scRange"><button data-r="1d">24h</button><button data-r="7d" class="on">7d</button><button data-r="30d">30d</button><button data-r="all">All</button></div>
+      </div>
+      <div class="hero-chartbox"><svg id="scChart" viewBox="0 0 600 150" preserveAspectRatio="none"></svg><div id="scDots"></div><div class="hero-hover" id="scHover"></div></div>
+      <div class="hero-axis"><span id="scFrom"></span><span class="legend"><i class="lg-b"></i>buy <i class="lg-w"></i>sold up <i class="lg-l"></i>sold down</span><span id="scTo"></span></div>
+      <div class="row hero-stats"><span>In won <b id="equity">—</b></span><span>Today <b id="day">—</b></span><span>Total <b id="total">—</b></span><span><span class="tip" data-g="From peak">From peak</span> <b id="dd">—</b></span><span>Cash <b id="cash">—</b></span>
+        <span><span class="tip" data-g="Open risk">Open risk</span> <b id="orisk">—</b></span><span><span class="tip" data-g="In USD">In USD</span> <b id="usd">—</b></span><span><span class="tip" data-g="FX effect">FX effect</span> <b id="fxe">—</b></span></div>
+      <div class="err" id="lastErr"></div>
+      <div class="err" id="etBanner"></div>
+      <div class="hero-split">
+        <div class="dialbox"><div class="eyebrow">Win rate, <span class="tip" data-g="honest win rate">the honest way</span></div>
+          <svg id="scDial" viewBox="0 0 240 132"></svg><div class="dial-key" id="scKey"></div><div class="dial-say" id="scDialSay"></div></div>
+        <div class="tiles">
+          <div class="tile tile-main"><div class="eyebrow">Profit after fees</div><div class="tile-num" id="scNet">—</div><div class="sub" id="scNetSub"></div></div>
+          <div class="tile"><div class="eyebrow">Fees paid</div><div class="tile-num" id="scFees">—</div><div class="sub" id="scFeesSub"></div></div>
+          <div class="tile"><div class="eyebrow">Avg win / avg loss</div><div class="tile-num" id="scWL">—</div><div class="sub" id="scWLSub"></div></div>
+          <div class="tile"><div class="eyebrow"><span class="tip" data-g="per trade">Per trade</span></div><div class="tile-num" id="scPer">—</div><div class="sub" id="scPerSub"></div></div>
+        </div>
+      </div>
+      <div class="eyebrow" style="margin-top:14px">Last closed trades, after fees</div>
+      <div class="streak" id="scStreak"></div>
+    </div>
     <div class="cols"><div class="col">
     <div class="card" id="okCard">
       <div class="okhead"><span class="okicon" id="okIcon"></span><div><div class="oktitle" id="okTitle">—</div><div class="sub" id="okSub"></div></div></div>
       <div id="okItems"></div></div>
-    <div class="card">
-      <h2><span>Equity</span><span id="tick"></span></h2>
-      <div class="big" id="equity">—</div>
-      <div class="row"><span>Today <b id="day">—</b></span><span>Total <b id="total">—</b></span><span><span class="tip" data-g="From peak">From peak</span> <b id="dd">—</b></span><span>Cash <b id="cash">—</b></span></div>
-      <div class="row"><span><span class="tip" data-g="Open risk">Open risk</span> <b id="orisk">—</b></span><span><span class="tip" data-g="In USD">In USD</span> <b id="usd">—</b></span><span><span class="tip" data-g="FX effect">FX effect</span> <b id="fxe">—</b></span></div>
-      <svg class="spark" id="spark" viewBox="0 0 300 70" preserveAspectRatio="none"></svg>
-      <div class="err" id="lastErr"></div>
-      <div class="err" id="etBanner"></div>
-    </div>
     <div class="card" id="aiCostCard" style="display:none">
       <h2><span>Claude cost vs profit</span><span class="mut">in US dollars</span></h2>
       <div class="row"><span>Put on API key <b id="acAdded">—</b></span><span>Claude used <b id="acSpent">—</b></span><span>Left <b id="acLeft">—</b></span></div>
@@ -308,6 +363,8 @@ const GLOSS = {
   'profit factor': 'Money won divided by money lost. Above 1 means winning overall; 1.5 or more is good.',
   'worst drop': 'The biggest fall from a high point to a low point along the way.',
   'on new data': 'How the strategy did on recent prices it was NOT tuned on, compared with simply buying and holding the same amount.',
+  'honest win rate': 'The share of closed trades that made money after fees, shown next to the break-even win rate: the share you need to win, given your average win and average loss, just to not lose money. Above the line makes money; below it loses, however high the number looks.',
+  'per trade': 'Average profit or loss of one closed trade after fees (also called expectancy). Above zero means the bot makes money over many trades.',
   'candle': 'One bar on a price chart: the prices for one period (one hour, or one day).',
 };
 const strat = k => `<span class="tip" data-g="s:${esc(k)}">${esc(STRAT[k] || k)}</span>`;
@@ -584,7 +641,7 @@ async function load(tabChanged) {
     const tab = document.querySelector('nav button.on').dataset.t;
     render(await api('/api/status'));
     if (tab === 'home') {
-      line($('spark'), (await api('/api/equity?days=7')).map(r => r.equity_krw));
+      await renderScore();
       await renderConditions(); await renderLongTerm();
     }
     if (tab === 'trades') {
@@ -611,6 +668,97 @@ async function load(tabChanged) {
 
 // Claude's API bill next to the paper account's profit, so you can see if the bot pays for its AI.
 const usd = (v, sign) => v == null ? '—' : (v < 0 ? '-$' : sign && v > 0 ? '+$' : '$') + Math.abs(v).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+// ── Scoreboard (top of Overview): /api/scorecard, app/scorecard.py ──
+let SC_RANGE = (() => { try { return localStorage.getItem('tb_range') || '7d'; } catch (e) { return '7d'; } })();
+document.querySelectorAll('#scRange button').forEach(b => {
+  b.classList.toggle('on', b.dataset.r === SC_RANGE);
+  b.onclick = () => { SC_RANGE = b.dataset.r; try { localStorage.setItem('tb_range', SC_RANGE); } catch (e) {}
+    document.querySelectorAll('#scRange button').forEach(x => x.classList.toggle('on', x === b)); renderScore(); };
+});
+const RANGE_WORD = {'1d': 'in the last 24 hours', '7d': 'in the last 7 days', '30d': 'in the last 30 days', all: 'since the start'};
+const pct0 = v => v == null ? '—' : Math.round(v) + '%';
+async function renderScore() {
+  const d = await api('/api/scorecard?range=' + SC_RANGE);
+  const s = ST || {};
+  $('scPulse').className = 'pulse' + (s.last_error ? ' err' : s.paused ? ' paused' : '');
+  $('scEq').textContent = usd(d.equity_usd);
+  $('scChg').textContent = `${usd(d.change_usd, true)} (${pct(d.change_pct)})`; $('scChg').className = cls(d.change_usd);
+  $('scChgLbl').textContent = RANGE_WORD[d.range];
+  $('scoreCard').classList.toggle('dn-mood', d.change_usd < 0);
+  scChart(d);
+  scDial(d);
+  $('scNet').textContent = usd(d.net_usd, true); $('scNet').className = 'tile-num ' + cls(d.net_usd);
+  $('scNetSub').textContent = d.closed ? `${d.closed} closed ${d.closed === 1 ? 'trade' : 'trades'} · ${usd(d.gross_usd, true)} before fees` : 'No closed trades ' + RANGE_WORD[d.range] + '.';
+  $('scFees').textContent = usd(d.fees_usd);
+  $('scFeesSub').textContent = d.gross_usd > 0 && d.fees_usd > d.gross_usd ? 'more than the whole profit before fees' : d.gross_usd > 0 && d.fees_usd > 0 ? `${Math.round(d.fees_usd / d.gross_usd * 100)}% of the profit before fees` : d.fees_usd > 0 ? 'on trades that lost before fees too' : 'buy + sell fees on closed trades';
+  $('scWL').innerHTML = d.closed ? `<span class="up">${d.wins ? usd(d.avg_win_usd) : '—'}</span> <span class="mut">/</span> <span class="dn">${d.losses ? usd(d.avg_loss_usd) : '—'}</span>` : '—';
+  $('scWLSub').textContent = d.avg_win_usd && d.avg_loss_usd ? `${d.avg_win_usd >= d.avg_loss_usd ? `a win is ${(d.avg_win_usd / d.avg_loss_usd).toFixed(1)}× a loss` : `one loss wipes out ${(d.avg_loss_usd / d.avg_win_usd).toFixed(1)} wins`}` : d.closed ? (d.losses ? 'no wins yet' : 'no losses yet') : '';
+  $('scPer').textContent = usd(d.per_trade_usd, true); $('scPer').className = 'tile-num ' + cls(d.per_trade_usd);
+  $('scPerSub').textContent = d.closed ? 'average profit per trade, after fees' : '';
+  const r = d.recent, mx = Math.max(...r.map(x => Math.abs(x.net_usd)), 0.01);
+  const bw = 600 / 24;  // up to 24 bars: wins rise above the line, losses hang below it
+  $('scStreak').innerHTML = r.length ? `<svg viewBox="0 0 600 52" preserveAspectRatio="none"><line x1="0" x2="600" y1="26" y2="26" stroke="#30363d" vector-effect="non-scaling-stroke"/>` +
+    r.map((x, i) => { const h = Math.max(2, Math.abs(x.net_usd) / mx * 24), up = x.net_usd > 0;
+      return `<rect x="${(i * bw + 2).toFixed(1)}" width="${(bw - 4).toFixed(1)}" y="${up ? 26 - h : 26}" height="${h}" rx="2" fill="var(--${up ? 'up' : 'dn'})"><title>${esc(x.symbol)} ${usd(x.net_usd, true)} (fees ${usd(x.fees_usd)})</title></rect>`; }).join('') + '</svg>'
+    : '<span class="zero">No closed trades yet. Slow strategies can wait days for a setup; the Signals tab shows what the bot is waiting for.</span>';
+}
+function scChart(d) {
+  const svg = $('scChart'), W = 600, H = 150, pts = d.curve;
+  const first = pts[0], last = pts[pts.length - 1];
+  $('scFrom').textContent = first ? when(first.ts) : ''; $('scTo').textContent = last ? 'now' : '';
+  if (pts.length < 2) { $('scDots').innerHTML = ''; svg.innerHTML = `<text x="300" y="80" text-anchor="middle" fill="#8b949e" font-size="13">The chart fills in as the bot runs</text>`; return; }
+  const t0 = +new Date(first.ts), t1 = +new Date(last.ts), tsp = (t1 - t0) || 1;
+  const vals = pts.map(p => p.usd), lo = Math.min(...vals), hi = Math.max(...vals), pad = (hi - lo) * 0.12 || Math.max(hi * 0.002, 0.01);
+  const X = t => ((t - t0) / tsp * W), Y = v => H - 8 - (v - lo + pad) / (hi - lo + 2 * pad) * (H - 16);
+  const up = last.usd >= first.usd, col = up ? '#3fb950' : '#f85149';
+  const path = pts.map((p, i) => (i ? 'L' : 'M') + X(+new Date(p.ts)).toFixed(1) + ',' + Y(p.usd).toFixed(1)).join('');
+  const valAt = t => { let i = pts.findIndex(p => +new Date(p.ts) >= t); if (i < 0) return last.usd; if (i === 0) return first.usd;
+    const a = pts[i - 1], b = pts[i], ta = +new Date(a.ts), tb = +new Date(b.ts); return a.usd + (b.usd - a.usd) * ((t - ta) / ((tb - ta) || 1)); };
+  const dots = d.marks.filter(m => +new Date(m.ts) >= t0 && +new Date(m.ts) <= t1).map(m => {
+    const t = +new Date(m.ts), c = m.side === 'BUY' ? '#58a6ff' : (m.pnl_usd > 0 ? '#3fb950' : '#f85149');
+    return `<i class="scdot" title="${m.side === 'BUY' ? 'Bought' : 'Sold'} ${esc(m.symbol)}${m.pnl_usd != null ? ' ' + usd(m.pnl_usd, true) : ''}" style="left:${(X(t) / W * 100).toFixed(2)}%;top:${(Y(valAt(t)) / H * 100).toFixed(2)}%;background:${c}"></i>`; }).join('');
+  const base = Y(first.usd).toFixed(1);
+  svg.innerHTML = `<defs><linearGradient id="scFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${col}" stop-opacity=".35"/><stop offset="1" stop-color="${col}" stop-opacity="0"/></linearGradient></defs>
+    <line x1="0" x2="${W}" y1="${base}" y2="${base}" stroke="#8b949e" stroke-opacity=".35" stroke-dasharray="4 4" vector-effect="non-scaling-stroke"/>
+    <path d="${path}L${W},${H}L0,${H}Z" fill="url(#scFill)"/>
+    <path d="${path}" fill="none" stroke="${col}" stroke-width="2.2" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>
+    <line id="scCross" x1="0" x2="0" y1="0" y2="${H}" stroke="#c9d6e4" stroke-opacity=".5" vector-effect="non-scaling-stroke" style="display:none"/>`;
+  $('scDots').innerHTML = dots;
+  const hov = $('scHover'), cross = svg.querySelector('#scCross');
+  svg.onpointermove = e => { const r = svg.getBoundingClientRect(), f = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), t = t0 + f * tsp;
+    let i = 0; pts.forEach((p, j) => { if (Math.abs(+new Date(p.ts) - t) < Math.abs(+new Date(pts[i].ts) - t)) i = j; });
+    cross.setAttribute('x1', f * W); cross.setAttribute('x2', f * W); cross.style.display = '';
+    hov.style.display = 'block'; hov.textContent = `${usd(pts[i].usd)} · ${when(pts[i].ts)}`;
+    hov.style.left = Math.min(r.width - hov.offsetWidth, Math.max(0, f * r.width - hov.offsetWidth / 2)) + 'px'; };
+  svg.onpointerleave = () => { hov.style.display = 'none'; cross.style.display = 'none'; };
+}
+// Half-circle dial, 0–100%. Red below the break-even win rate, green above; a tick for the 90% goal.
+function scDial(d) {
+  const cx = 120, cy = 118, R = 92, wr = d.win_rate, be = d.breakeven_win_rate, goal = d.goal_win_rate;
+  const P = (v, r = R) => { const a = Math.PI * (1 - v / 100); return [cx + r * Math.cos(a), cy - r * Math.sin(a)]; };
+  const arc = (a, b, r = R) => { const [x1, y1] = P(a, r), [x2, y2] = P(b, r); return `M${x1.toFixed(1)},${y1.toFixed(1)}A${r},${r} 0 0 1 ${x2.toFixed(1)},${y2.toFixed(1)}`; };
+  const tick = (v, c) => { const [x1, y1] = P(v, R - 16), [x2, y2] = P(v, R + 13);
+    return `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${c}" stroke-width="3" stroke-linecap="round"/>`; };
+  let h = `<path d="${arc(0, 100)}" stroke="#222c38" stroke-width="16" fill="none" stroke-linecap="round"/>`;
+  if (be != null) h += `<path d="${arc(0, be, R + 11)}" stroke="#f85149" stroke-opacity=".55" stroke-width="3" fill="none"/><path d="${arc(be, 100, R + 11)}" stroke="#3fb950" stroke-opacity=".55" stroke-width="3" fill="none"/>`;
+  if (wr != null && wr > 0) h += `<path d="${arc(0, Math.max(wr, 0.8))}" stroke="${be == null ? '#58a6ff' : wr >= be ? '#3fb950' : '#f85149'}" stroke-width="16" fill="none" stroke-linecap="round"/>`;
+  if (be != null) h += tick(be, '#e6edf3');
+  h += tick(goal, '#d29922');
+  h += `<text x="${cx}" y="${cy - 22}" text-anchor="middle" fill="#fff" font-size="34" font-weight="760">${wr == null ? '—' : Math.round(wr) + '%'}</text>
+    <text x="${cx}" y="${cy - 3}" text-anchor="middle" fill="#8b949e" font-size="11.5">${d.closed ? `won ${d.wins} of ${d.closed}` : 'no closed trades'}</text>`;
+  $('scDial').innerHTML = h;
+  $('scKey').innerHTML = (be != null ? `<span><i style="background:#e6edf3"></i>break-even ${pct0(be)}</span>` : '') + `<span><i style="background:#d29922"></i>goal ${goal}%</span>`;
+  const say = [];
+  if (!d.closed) say.push('The dial fills in after the first closed trade.');
+  else {
+    if (be == null) say.push(d.losses ? 'No winning trades yet.' : 'No losing trades yet, so there is no break-even line yet.');
+    else say.push(`With an average win of ${usd(d.avg_win_usd)} and an average loss of ${usd(d.avg_loss_usd)}, the bot needs to win <b>${pct0(be)}</b> of trades to make money after fees. It wins <b class="${wr >= be ? 'up' : 'dn'}">${pct0(wr)}</b>.`);
+    if (d.fee_flipped) say.push(`Fees turned <b>${d.fee_flipped}</b> winning ${d.fee_flipped === 1 ? 'trade' : 'trades'} into ${d.fee_flipped === 1 ? 'a loss' : 'losses'} (${pct0(d.win_rate_before_fees)} won before fees).`);
+    if (d.closed < 30) say.push(`<span class="mut">${d.closed} ${d.closed === 1 ? 'trade is' : 'trades are'} too few to judge; win rates swing a lot until about 30.</span>`);
+  }
+  say.push(`<span class="mut">A ${goal}% win rate only pays if the average loss stays small. Profit after fees is the score that counts.</span>`);
+  $('scDialSay').innerHTML = say.join(' ');
+}
 function renderAiCost(b) {
   $('aiCostCard').style.display = b ? '' : 'none'; if (!b) return;
   $('acAdded').textContent = usd(b.added_usd);
@@ -676,6 +824,10 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').cat
 // "Is everything OK?" — top of the overview. The server decides what's wrong (app/server.py health_summary).
 function renderHealth(h) {
   if (!h) return;
+  // Problems come before the scoreboard; when all is well the scoreboard leads.
+  const ok = $('okCard'), hero = $('scoreCard'), home = $('t-home').querySelector('.cols .col');
+  if (h.overall === 'ok' && ok.parentElement !== home) home.prepend(ok);
+  else if (h.overall !== 'ok' && ok.nextElementSibling !== hero) hero.before(ok);
   const titles = {ok: 'Everything is OK', act: 'Needs your attention', bad: 'Something is wrong'};
   $('okIcon').className = 'okicon ' + h.overall; $('okIcon').textContent = h.overall === 'ok' ? '✓' : '!';
   $('okTitle').textContent = titles[h.overall];
