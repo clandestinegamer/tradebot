@@ -17,7 +17,7 @@ import time
 from dataclasses import replace
 from datetime import datetime, timezone
 
-from .backtest import regime_by_date, run_backtest
+from .backtest import MakerSim, regime_by_date, run_backtest
 from .config import SymbolCfg, is_crypto
 
 # Strategies that run on the coin's own candles. "minute" needs 1-minute candles, so it is reported from its
@@ -78,8 +78,8 @@ def compute(engine, bars: int = BARS) -> dict:
     usdkrw = engine._usdkrw()
     start_krw = engine.store.get("start_equity") or cfg.starting_cash_krw
     account_usd = start_krw / usdkrw if usdkrw else start_krw
-    coins, per = [], {k: {"fee": [], "free": []} for k in LAB_STRATEGIES}
-    hold, fee_pct = [], None
+    coins, per = [], {k: {"fee": [], "free": [], "maker": []} for k in LAB_STRATEGIES}
+    hold, fee_pct, maker_pct = [], None, None
     for s in syms:
         s_run = replace(s, interval="60m") if s.interval == "1m" else s
         try:
@@ -91,19 +91,24 @@ def compute(engine, bars: int = BARS) -> dict:
         fx = engine.data.fx(s)
         fee = cfg.fee_rate(s.market)
         fee_pct = fee * 100
+        mfee = cfg.maker_fee_rate(s.market) if cfg.execution.maker_orders else None
+        maker = MakerSim(mfee, cfg.execution.maker_offset_pct / 100) if mfee is not None else None
+        if maker:
+            maker_pct = mfee * 100
         coin = {"symbol": s.symbol, "market": s.market, "interval": s_run.interval, "strategy": s.strategy,
                 "bars": len(df), "from": str(df.index[0])[:10] if len(df) else None,
                 "to": str(df.index[-1])[:10] if len(df) else None, "results": {}}
         for name in LAB_STRATEGIES:
-            for tag, rate in (("fee", fee), ("free", 0.0)):
+            runs = [("fee", fee, None), ("free", 0.0, None)] + ([("maker", fee, maker)] if maker else [])
+            for tag, rate, mk in runs:
                 r = run_backtest(df, name, s.market, cfg.risk, rate, fx, cfg.starting_cash_krw,
-                                 None, regime, keep_curve=True)
+                                 None, regime, keep_curve=True, maker=mk)
                 per[name][tag].append(r)
                 if tag == "fee":
                     coin["results"][name] = {"trades": r["trades"], "win_rate": round(r["win_rate"], 1),
                                              "return_pct": round(r["return_pct"], 3)}
             if name == LAB_STRATEGIES[0]:
-                hold.append(r["hold_same_size_pct"])
+                hold.append(per[name]["fee"][-1]["hold_same_size_pct"])
         coins.append(coin)
 
     in_use: dict[str, list[str]] = {}
@@ -115,14 +120,20 @@ def compute(engine, bars: int = BARS) -> dict:
             continue
         a = _combine(per[name]["fee"], account_usd, cfg.starting_cash_krw)
         b = _combine(per[name]["free"], account_usd, cfg.starting_cash_krw)
-        rows.append({"strategy": name, "after_fees": a, "no_fees": b,
-                     "fees_cost_usd": round(b["usd"] - a["usd"], 2), "in_use": in_use.get(name, [])})
+        row = {"strategy": name, "after_fees": a, "no_fees": b,
+               "fees_cost_usd": round(b["usd"] - a["usd"], 2), "in_use": in_use.get(name, [])}
+        if per[name]["maker"]:   # same rules, buys as resting limit orders (maker fee; unfilled = missed)
+            m = _combine(per[name]["maker"], account_usd, cfg.starting_cash_krw)
+            m["missed"] = sum(r.get("maker_missed", 0) for r in per[name]["maker"])
+            row["limit_orders"] = m
+        rows.append(row)
     rows.sort(key=lambda r: r["after_fees"]["usd"], reverse=True)
     hold_pct = sum(hold)
     ok = [c for c in coins if "results" in c]
     return {
         "ts": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        "account_usd": round(account_usd, 2), "fee_pct": fee_pct, "bars": bars,
+        "account_usd": round(account_usd, 2), "fee_pct": fee_pct, "maker_fee_pct": maker_pct, "bars": bars,
+        "maker_orders": bool(cfg.execution.maker_orders),
         "regime": bool(cfg.regime.enabled),
         "from": min((c["from"] for c in ok if c["from"]), default=None),
         "to": max((c["to"] for c in ok if c["to"]), default=None),

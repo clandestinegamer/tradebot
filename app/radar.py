@@ -218,6 +218,18 @@ def symbol_radar(engine, s) -> dict:
                        + (f", target {_px(pos.target)} ({tgt:+.1f}%)" if tgt is not None else "") + ".")
         return out
 
+    order = engine.pending_order(s.key) if hasattr(engine, "pending_order") else None
+    if order:
+        mins = max(0, round((order["expires"] - time.time()) / 60))
+        gap = _gap(order["limit"], price)
+        out.update(status="ready", score=1.0, trigger=order["limit"], trigger_gap_pct=gap,
+                   order={"limit": order["limit"], "minutes_left": mins},
+                   say=f"Limit buy waiting at {_px(order['limit'])}"
+                       + (f" ({gap:+.2f}%)" if gap is not None else "")
+                       + f" for {mins} more min. It fills at the lower maker fee if the price dips to it; "
+                         "if not, the order is cancelled and this trade is skipped.")
+        return out
+
     if len(df) < strat.min_bars:
         out.update(status="warming", score=len(df) / strat.min_bars,
                    say=f"Collecting history: {len(df)} of {strat.min_bars} candles.")

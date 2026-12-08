@@ -106,6 +106,7 @@ class CoinbaseClient:
                 "step": float(p.get("base_increment") or "0.00000001"),
                 "min_qty": float(p.get("base_min_size") or 0),
                 "min_notional": float(p.get("quote_min_size") or 0),
+                "price_step": float(p.get("quote_increment") or p.get("price_increment") or "0.01"),
             }
         return self._info[symbol]
 
@@ -212,6 +213,31 @@ class CoinbaseClient:
         if q <= 0:
             raise CoinbaseError(f"{symbol}: quantity {qty} is below the minimum step")
         return self._order(symbol, "SELL", {"base_size": f"{q:.10f}".rstrip("0").rstrip(".")})
+
+    def buy_limit_post_only(self, symbol: str, qty: float, limit: float) -> str:
+        """Resting limit buy that is only ever a MAKER (rejected instead of filling at once). Returns the order id."""
+        q = self.floor_qty(symbol, qty)
+        if q <= 0:
+            raise CoinbaseError(f"{symbol}: quantity {qty} is below the minimum step")
+        tick = float(self.symbol_info(symbol).get("price_step") or 0.01)
+        px = math.floor(limit / tick + 1e-9) * tick
+        dec = max(0, -int(math.floor(math.log10(tick)))) if tick < 1 else 0
+        body = {"client_order_id": str(uuid.uuid4()), "product_id": symbol, "side": "BUY",
+                "order_configuration": {"limit_limit_gtc": {
+                    "base_size": f"{q:.10f}".rstrip("0").rstrip("."), "limit_price": f"{px:.{dec}f}",
+                    "post_only": True}}}
+        o = self._req("POST", "/api/v3/brokerage/orders", body=body, signed=True)
+        if not o.get("success"):
+            e = o.get("error_response") or {}
+            raise CoinbaseError(f"limit order rejected: {e.get('message') or e.get('error') or e.get('preview_failure_reason') or o}")
+        return str((o.get("success_response") or {}).get("order_id") or o.get("order_id"))
+
+    def order_status(self, order_id: str) -> dict:
+        o = self._req("GET", f"/api/v3/brokerage/orders/historical/{order_id}", signed=True).get("order") or {}
+        return self.parse_fill(o, order_id)
+
+    def cancel(self, order_id: str) -> None:
+        self._req("POST", "/api/v3/brokerage/orders/batch_cancel", body={"order_ids": [order_id]}, signed=True)
 
     def wait_fill(self, symbol: str, order_id: str, side: str, timeout: float = 15) -> dict:
         deadline = time.time() + timeout

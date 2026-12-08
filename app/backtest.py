@@ -20,6 +20,7 @@ import argparse
 import itertools
 import math
 from collections import Counter
+from dataclasses import dataclass
 
 import numpy as np
 import pandas as pd
@@ -69,6 +70,16 @@ GRIDS = {
 }
 
 
+@dataclass
+class MakerSim:
+    """Maker-first BUYS in a backtest, like the bot's [execution] maker_orders. fee: maker fee per side (fraction).
+    offset: how far below the signal price the limit buy rests, as a fraction. It fills only if that bar trades
+    THROUGH the limit (low < limit); otherwise the order expires and the trade is missed. Sells, stops and
+    targets stay market orders at the taker fee."""
+    fee: float
+    offset: float = 0.0005
+
+
 def expand_grid(strategy: str) -> list[dict]:
     g = GRIDS[strategy]
     keys = list(g)
@@ -101,8 +112,10 @@ class SymbolSim:
     Shared by the single-symbol backtest and the portfolio backtest."""
 
     def __init__(self, candles: pd.DataFrame, strategy_name: str, market: str, risk: RiskCfg, fee_rate: float,
-                 fx: float = 1.0, params: dict | None = None, prepared=None, key: str = "bt"):
+                 fx: float = 1.0, params: dict | None = None, prepared=None, key: str = "bt",
+                 maker: "MakerSim | None" = None):
         self.strat = get_strategy(strategy_name, params)
+        self.maker = maker
         self.p = prepared or self.strat.prepare(candles)
         self.market, self.risk, self.fee, self.fx, self.key = market, risk, fee_rate, fx, key
         self.params = params or {}
@@ -114,25 +127,29 @@ class SymbolSim:
         self.bars_in_market = 0
         self.entry0 = self.init_qty = 0.0
         self.partial_done, self.adds = False, 0
+        self.maker_in = False
+        self.missed = 0          # maker mode: buy orders that expired unfilled
 
     @property
     def min_bars(self) -> int:
         return self.strat.min_bars
 
-    def close(self, px: float, i: int, why: str, qty: float | None = None) -> float:
-        """Sell all (or `qty`) at px; returns cash received."""
+    def close(self, px: float, i: int, why: str, qty: float | None = None, maker: bool = False) -> float:
+        """Sell all (or `qty`) at px; returns cash received. maker=True: a filled limit order (no slippage,
+        maker fee)."""
         pos = self.pos
         q = pos.qty if qty is None else min(qty, pos.qty)
         share = q / pos.qty
-        fill = px * (1 - SLIP)
+        fill = px if maker else px * (1 - SLIP)
         value = q * fill * self.fx
-        fee = value * self.fee
+        fee = value * (self.maker.fee if maker and self.maker else self.fee)
         buy_fee = self.pos_fee * share
         pnl = value - fee - q * pos.avg_price * self.fx - buy_fee
         risk_krw = q * (self.entry0 - pos.initial_stop) * self.fx if self.entry0 else q * (pos.avg_price - pos.initial_stop) * self.fx
         self.trades.append({"key": self.key, "entry_bar": pos.entry_bar, "exit_bar": self.idx[i],
                             "entry": pos.avg_price, "exit": fill, "pnl": pnl,
-                            "r": pnl / risk_krw if risk_krw > 0 else 0.0, "why": why})
+                            "r": pnl / risk_krw if risk_krw > 0 else 0.0, "why": why,
+                            "maker_in": self.maker_in, "maker_out": maker})
         if q >= pos.qty - 1e-12:
             self.pos = None
         else:
@@ -198,13 +215,24 @@ class SymbolSim:
         # decide on the closed candle, fill at this bar's open
         return self.strat.decide(self.p, i - 1, self.pos, float(self.o[i])), float(self.o[i])
 
-    def enter(self, i: int, px: float, plan, reason: str = "") -> float:
-        """Buy per the risk plan; returns cash spent (net of any same-bar stop-out)."""
-        fill = px * (1 + SLIP)
+    def try_maker_buy(self, i: int, px: float) -> float | None:
+        """Maker mode: a post-only limit buy placed `offset` below px at the start of bar i and kept for that bar.
+        Returns the fill price, or None if the price never traded through it (the order expires unfilled)."""
+        limit = px * (1 - self.maker.offset)
+        if self.l[i] < limit:
+            return limit
+        self.missed += 1
+        return None
+
+    def enter(self, i: int, px: float, plan, reason: str = "", maker: bool = False) -> float:
+        """Buy per the risk plan; returns cash spent (net of any same-bar stop-out). maker=True: px is a filled
+        limit price (no slippage, maker fee)."""
+        fill = px if maker else px * (1 + SLIP)
+        self.maker_in = maker
         if getattr(self.strat, "take_profit_pct", 0) > 0:   # same as the engine: a real-time target
             plan.target = px * (1 + self.strat.take_profit_pct / 100)
         cost = plan.qty * fill * self.fx
-        self.pos_fee = cost * self.fee
+        self.pos_fee = cost * (self.maker.fee if maker and self.maker else self.fee)
         stop = fill - (px - plan.stop)
         self.pos = Position(self.key, self.key, self.market, plan.qty, fill, stop,
                             fill + (plan.target - px) if plan.target > 0 else 0.0, "", self.idx[i], reason,
@@ -231,10 +259,10 @@ class SymbolSim:
 def run_backtest(candles: pd.DataFrame, strategy_name: str, market: str, risk: RiskCfg, fee_rate: float,
                  fx: float = 1.0, cash: float = 10_000_000, params: dict | None = None,
                  regime: dict[str, bool] | None = None, start: int = 0, end: int | None = None,
-                 prepared=None, keep_curve: bool = False) -> dict:
+                 prepared=None, keep_curve: bool = False, maker: "MakerSim | None" = None) -> dict:
     """Simulate bars [start, end) of one symbol. Earlier bars are only used to warm up indicators.
-    keep_curve=True adds the account value after every bar as "curve"."""
-    sim = SymbolSim(candles, strategy_name, market, risk, fee_rate, fx, params, prepared)
+    keep_curve=True adds the account value after every bar as "curve". maker: simulate maker-first orders."""
+    sim = SymbolSim(candles, strategy_name, market, risk, fee_rate, fx, params, prepared, maker=maker)
     rm = RiskManager(risk)
     end = len(candles) if end is None else end
     start = max(start, sim.min_bars)
@@ -244,7 +272,7 @@ def run_backtest(candles: pd.DataFrame, strategy_name: str, market: str, risk: R
         cash += sim.scale(i, cash)
         sig, px = sim.signal(i)
         if sig.action == "SELL" and sim.pos:
-            cash += sim.close(px, i, sig.reason)
+            cash += sim.close(px, i, sig.reason)   # sells stay market orders (taker), like the bot
         elif sig.action == "BUY" and sim.pos is None:
             allowed = (regime is None or not getattr(sim.strat, "use_regime", True)
                        or regime.get(_date_key(sim.idx[i]), True))
@@ -252,7 +280,13 @@ def run_backtest(candles: pd.DataFrame, strategy_name: str, market: str, risk: R
                                equity_krw=cash, cash_krw=cash, n_open=0, trades_today=0, day_pnl_pct=0)
             if allowed and plan.ok:
                 plan.atr = sig.atr
-                cash -= sim.enter(i, px, plan, sig.reason)
+                if maker and not sim.strat.uses_forming_bar:
+                    mpx = sim.try_maker_buy(i, px)
+                    if mpx is not None:
+                        plan.stop -= px - mpx
+                        cash -= sim.enter(i, mpx, plan, sig.reason, maker=True)
+                else:
+                    cash -= sim.enter(i, px, plan, sig.reason)
         sim.end_of_bar(i)
         curve.append(cash + sim.mark(i))
     if sim.pos:
@@ -262,6 +296,8 @@ def run_backtest(candles: pd.DataFrame, strategy_name: str, market: str, risk: R
                     alloc=min(1.0, risk.max_position_pct / 100))
     if keep_curve:
         res["curve"] = curve
+    if maker:
+        res["maker_missed"] = sim.missed
     return res
 
 

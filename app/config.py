@@ -117,6 +117,9 @@ class ExecutionCfg:
     us_step_pct: float = 0.5         # …moving the limit this much further each time, then cancel the rest
     fast_stops: bool = True          # real-time stop checks (crypto live feeds; stock positions every 10 s)
     pdt_guard: bool = True           # US stocks: no new buys after 3 same-day round trips in 5 days (<$25k rule)
+    maker_orders: bool = True        # crypto buys rest as post-only LIMIT orders (maker fee) instead of market orders
+    maker_wait_minutes: int = 30     # …cancelled if not filled within this many minutes (the trade is skipped)
+    maker_offset_pct: float = 0.05   # …placed this % below the price when the signal fired
 
 
 @dataclass
@@ -285,6 +288,7 @@ class Config:
     risk: RiskCfg = field(default_factory=RiskCfg)
     fees: dict = field(default_factory=lambda: {"upbit": 0.05, "binance": 0.10, "coinbase": 1.20,
                                                   "kis_kr": 0.10, "kis_us": 0.25, "etrade": 0.05})
+    maker_fees: dict = field(default_factory=lambda: {"coinbase": 0.60})  # % per side for limit orders that rest
     ai: AICfg = field(default_factory=AICfg)
     regime: RegimeCfg = field(default_factory=RegimeCfg)
     execution: ExecutionCfg = field(default_factory=ExecutionCfg)
@@ -308,6 +312,11 @@ class Config:
 
     def fee_rate(self, market: str) -> float:
         return float(self.fees.get(market, 0.1)) / 100.0
+
+    def maker_fee_rate(self, market: str) -> float | None:
+        """Fee for a resting (maker) limit order, or None if maker orders aren't set up for this market."""
+        v = self.maker_fees.get(market)
+        return None if v is None else float(v) / 100.0
 
     def symbol(self, key: str) -> SymbolCfg | None:
         return next((s for s in self.symbols if s.key == key), None)
@@ -366,6 +375,7 @@ def load_config(path: str | os.PathLike | None = None, env_file: str | None = No
         paper_twin=bool(g.get("paper_twin", True)),
         risk=risk,
         fees={**Config().fees, **raw.get("fees", {})},
+        maker_fees={**Config().maker_fees, **raw.get("maker_fees", {})},
         ai=_section(AICfg, raw.get("ai", {})),
         regime=_section(RegimeCfg, raw.get("regime", {})),
         execution=_section(ExecutionCfg, raw.get("execution", {})),

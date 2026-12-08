@@ -8,7 +8,7 @@ from .brokers.coinbase import CoinbaseClient
 from .brokers.etrade import ETradeClient, ETradeLoginNeeded
 from .brokers.kis import KISClient
 from .brokers.upbit import UpbitClient
-from .config import Config, SymbolCfg
+from .config import Config, SymbolCfg, is_crypto
 from .models import Fill
 from .storage import Store
 
@@ -41,6 +41,33 @@ class PaperExecutor:
             return Fill(False, message="not enough paper cash")
         self.store.set("paper_cash", cash - value - fee)
         return Fill(True, qty, px, fee, order_id="paper")
+
+    # ── maker-first buys: a post-only limit order that rests until the price trades through it ──
+    def maker_supported(self, s: SymbolCfg) -> bool:
+        return is_crypto(s.market) and self.cfg.maker_fee_rate(s.market) is not None
+
+    def place_maker_buy(self, s: SymbolCfg, qty: float, limit: float, fx: float) -> str:
+        if qty * limit * fx * (1 + (self.cfg.maker_fee_rate(s.market) or 0)) > self.cash_krw():
+            raise RuntimeError("not enough paper cash")
+        return f"paper-limit-{int(time.time())}"
+
+    def poll_maker_buy(self, s: SymbolCfg, order: dict, price: float, fx: float) -> tuple[str, Fill | None]:
+        """Simulated fill: only when a live price trades BELOW the limit (touching it isn't enough, because
+        on a real exchange other orders at the same price are ahead in the queue). Fills at the limit, no
+        slippage, maker fee. Returns ("open" | "filled" | "dead", fill)."""
+        limit = float(order["limit"])
+        if not price < limit:
+            return "open", None
+        value = order["qty"] * limit * fx
+        fee = value * (self.cfg.maker_fee_rate(s.market) or self.cfg.fee_rate(s.market))
+        cash = self.cash_krw()
+        if value + fee > cash:
+            return "dead", None
+        self.store.set("paper_cash", cash - value - fee)
+        return "filled", Fill(True, order["qty"], limit, fee, order_id=order["order_id"])
+
+    def cancel_maker_buy(self, s: SymbolCfg, order: dict, fx: float) -> Fill | None:
+        return None   # nothing rests anywhere in paper mode, and partial fills aren't simulated
 
     def sell(self, s: SymbolCfg, qty: float, price: float, fx: float) -> Fill:
         px = price * (1 - SLIPPAGE)
@@ -158,6 +185,28 @@ class LiveExecutor:
         if f["qty"] <= 0:
             return Fill(False, order_id=f["order_id"], message=f"order {f['state']} with no fill")
         return Fill(True, f["qty"], f["avg_price"], f["fee_usd"] * fx, f["order_id"])
+
+    # ── maker-first buys (Coinbase only) ──
+    def maker_supported(self, s: SymbolCfg) -> bool:
+        return s.market == "coinbase" and self._coinbase_ready() and self.cfg.maker_fee_rate(s.market) is not None
+
+    def place_maker_buy(self, s: SymbolCfg, qty: float, limit: float, fx: float) -> str:
+        return self.coinbase.buy_limit_post_only(s.symbol, qty, limit)
+
+    def poll_maker_buy(self, s: SymbolCfg, order: dict, price: float, fx: float) -> tuple[str, Fill | None]:
+        f = self.coinbase.order_status(order["order_id"])
+        if f["state"] == "FILLED":
+            return "filled", self._coinbase_fill(f, fx)
+        if f["state"] in ("CANCELLED", "EXPIRED", "FAILED"):
+            fill = self._coinbase_fill(f, fx)      # cancelled after a partial fill: keep what was bought
+            return "dead", fill if fill.ok else None
+        return "open", None
+
+    def cancel_maker_buy(self, s: SymbolCfg, order: dict, fx: float) -> Fill | None:
+        self.coinbase.cancel(order["order_id"])
+        f = self.coinbase.order_status(order["order_id"])
+        fill = self._coinbase_fill(f, fx)
+        return fill if fill.ok else None
 
     def _etrade_held(self, symbol: str) -> float:
         return self.etrade.holdings().get(symbol, (0.0, 0.0))[0]
