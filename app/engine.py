@@ -84,7 +84,8 @@ class Engine:
     def apply_settings(self, overrides: dict) -> None:
         """Validate and apply settings changed from the dashboard (raises ValueError if invalid)."""
         new = apply_overrides(self.base_cfg, overrides)
-        held = {p.key for p in self.store.positions()}
+        # only watchlist positions count: long-term, DCA and grid positions (core:/dca:/grid: keys) aren't on it
+        held = {p.key for p in self.store.positions()} & {s.key for s in self.cfg.symbols}
         missing = held - {s.key for s in new.symbols}
         if missing:
             raise ValueError(f"can't remove {', '.join(sorted(missing))} while a position is open — disable it instead")

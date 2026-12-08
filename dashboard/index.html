@@ -166,6 +166,35 @@
   .rd-teaser::after{content:'›';margin-left:auto;color:var(--mut);font-size:24px}
   @media (min-width:760px){ .rd-hero{grid-template-columns:330px 1fr;gap:24px} .rd-coins{grid-template-columns:1fr 1fr} }
   @media (min-width:980px){ .rd-coins{grid-template-columns:1fr 1fr 1fr} }
+  /* Strategy showdown (Lab tab + Overview nudge): every strategy replayed on your coins, before and after fees */
+  .lb-hero{padding:18px;border-color:#2d3a5a;background:radial-gradient(110% 90% at 100% 0%,#1d1d48 0%,transparent 55%),radial-gradient(90% 90% at 0% 100%,#10302a 0%,transparent 60%),linear-gradient(180deg,#11161f,#0d1117)}
+  .lb-head{font-size:24px;font-weight:760;letter-spacing:-.01em;line-height:1.25;margin-top:4px}
+  .lb-head em{font-style:normal;color:var(--up)} .lb-head s{text-decoration:none;color:var(--dn)}
+  .lb-plot{margin:14px -4px 0;position:relative} #lbPlot{width:100%;height:300px;display:block;overflow:visible}
+  #lbPlot text{font-family:inherit} .lb-ax{font-size:11px;fill:#7d8792} .lb-lab{font-size:12.5px;font-weight:700;paint-order:stroke;stroke:#0d1117;stroke-width:4.5px;stroke-linejoin:round}
+  .lb-list{display:grid;grid-template-columns:1fr;gap:12px}
+  .lb-card{position:relative;border-left:4px solid var(--c)} .lb-card.best{border-color:#2f5d3a;border-left-color:var(--c);background:linear-gradient(180deg,#132019,var(--card) 60%)}
+  .lb-rank{font-size:12px;font-weight:750;letter-spacing:.06em;text-transform:uppercase;color:var(--mut)} .lb-card.best .lb-rank{color:var(--up)}
+  .lb-name{font-size:18px;font-weight:720;margin-top:2px}
+  .lb-num{font-size:30px;font-weight:760;font-variant-numeric:tabular-nums;letter-spacing:-.01em;margin-top:8px;line-height:1.1}
+  .lb-num small{font-size:14px;font-weight:600;color:var(--mut);margin-left:6px}
+  .lb-gap{font-size:13.5px;color:#b7c4cf;margin-top:4px} .lb-gap b{font-variant-numeric:tabular-nums}
+  .lb-wr{margin-top:12px;font-size:12.5px;color:var(--mut)}
+  .lb-track{position:relative;height:10px;border-radius:99px;background:#0b1017;border:1px solid var(--line);margin:6px 0 4px}
+  .lb-track .pre{position:absolute;top:-1px;bottom:-1px;left:0;border-radius:99px;border:1.5px dashed #6e7681}
+  .lb-track .post{position:absolute;top:1px;bottom:1px;left:1px;border-radius:99px;background:var(--c)}
+  .lb-track .goal{position:absolute;top:-5px;bottom:-5px;left:90%;width:2px;background:var(--up)}
+  .lb-wrk{display:flex;justify-content:space-between;gap:8px}
+  .lb-stats{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:13px;color:var(--mut);margin-top:10px} .lb-stats b{color:var(--txt);font-weight:600}
+  .lb-card svg.spark{height:46px}
+  .lb-use{width:100%;margin-top:12px} .lb-use.arm{background:var(--warn);border-color:var(--warn);color:#1b1300}
+  .lb-inuse{display:block;text-align:center;margin-top:12px;padding:10px;border-radius:10px;border:1px dashed var(--line);font-size:13.5px;color:var(--mut)}
+  .lb-nudge{display:flex;align-items:center;gap:12px;cursor:pointer;border-color:#2d3a5a;background:linear-gradient(90deg,#141a2b,var(--card))}
+  .lb-nudge .ic{flex:none;width:44px;height:44px;border-radius:12px;display:flex;align-items:center;justify-content:center;font-size:22px;background:#1d2440}
+  .lb-nudge .t1{font-weight:700} .lb-nudge .t2{font-size:13px;color:var(--mut);margin-top:2px}
+  .lb-nudge::after{content:'›';margin-left:auto;color:var(--mut);font-size:24px}
+  @media (min-width:760px){ .lb-list{grid-template-columns:1fr 1fr} .lb-head{font-size:28px} #lbPlot{height:340px} }
+  @media (min-width:980px){ .lb-list{grid-template-columns:1fr 1fr 1fr} }
 </style>
 </head>
 <body>
@@ -213,6 +242,7 @@
       <div class="streak" id="scStreak"></div>
     </div>
     <div class="card rd-teaser" id="rdTeaser" onclick="document.querySelector('nav button[data-t=signals]').click()" style="display:none"><svg viewBox="-110 -110 220 220" id="rdMini"></svg><div><div class="t1" id="rdT1"></div><div class="t2" id="rdT2"></div></div></div>
+    <div class="card lb-nudge" id="lbNudge" onclick="document.querySelector('nav button[data-t=lab]').click()" style="display:none"><div class="ic">🏁</div><div><div class="t1" id="lbN1"></div><div class="t2" id="lbN2"></div></div></div>
     <div class="cols"><div class="col">
     <div class="card" id="okCard">
       <div class="okhead"><span class="okicon" id="okIcon"></span><div><div class="oktitle" id="okTitle">—</div><div class="sub" id="okSub"></div></div></div>
@@ -276,6 +306,22 @@
     </div>
     <div class="rd-coins" id="rdCoins"></div>
     <div class="card"><h2><span>Signals &amp; decisions</span><span class="mut">every setup the rules found</span></h2><div id="signals"></div></div>
+  </section>
+
+  <!-- LAB: strategy showdown. Every strategy replayed on your own coins with and without Coinbase fees,
+       ranked by what you would actually have kept, and switched over with one tap. app/lab.py -->
+  <section class="tab" id="t-lab">
+    <div class="card lb-hero">
+      <div class="eyebrow">Strategy showdown · <span id="lbWhen" style="text-transform:none;letter-spacing:0;font-weight:500"></span></div>
+      <div class="lb-head" id="lbHead">Replaying every strategy on your coins…</div>
+      <div class="rd-sub" id="lbSub"></div>
+      <div class="lb-plot"><svg id="lbPlot" role="img" aria-label="Win rate against profit, before and after fees"></svg></div>
+      <div class="rd-keys"><span><i style="border:1.5px solid #8b949e;background:none"></i>with no fees</span><span><i style="background:#e6edf3"></i>after Coinbase fees</span><span><i style="background:#3fb95040;border-radius:2px"></i>the 90% goal: win 9 of 10 and make money</span></div>
+      <div class="sub mut" style="margin-top:8px;font-size:12px">Each arrow is one strategy: where it would land with no fees, and where it lands once every buy and sell pays Coinbase. The scale is stretched near $0 so small results stay readable.</div>
+      <div style="display:flex;gap:8px;align-items:center;margin-top:12px"><button class="small" id="lbRun" onclick="labRun()">Replay again now</button><span class="sub mut" id="lbMsg"></span></div>
+    </div>
+    <div class="lb-list" id="lbList"></div>
+    <div class="card" id="lbFoot"></div>
   </section>
 
   <!-- INSIGHTS -->
@@ -387,7 +433,7 @@
 </main>
 <nav>
   <button class="on" data-t="home">Overview</button><button data-t="trades">Journal</button>
-  <button data-t="signals">Radar</button><button data-t="insights">Insights</button><button data-t="settings">Settings</button>
+  <button data-t="signals">Radar</button><button data-t="lab">Lab</button><button data-t="insights">Insights</button><button data-t="settings">Settings</button>
 </nav>
 </div>
 
@@ -703,6 +749,7 @@ async function load(tabChanged) {
       await renderScore();
       await renderConditions(); await renderLongTerm();
       renderRadar(true).catch(() => {});
+      renderLabNudge().catch(() => {});
     }
     if (tab === 'trades') {
       const j = await api('/api/journal?limit=60');
@@ -722,9 +769,149 @@ async function load(tabChanged) {
         return `<div class="item"><div class="top"><span><span class="tag ${veto ? 'veto' : x.action}">${x.action}</span>${esc(x.key.split(':')[1])}</span><span class="mut" style="font-weight:400;font-size:13px">${when(x.ts)}</span></div>
           <div class="sub">${esc(x.reason)}</div><div class="sub"><b>${esc(x.outcome)}</b></div></div>`; }).join('') : '<div class="empty">No signals yet. Rules only fire on real setups — this can take hours or days.</div>';
     }
+    if (tab === 'lab') await renderLab();
     if (tab === 'insights') await renderInsights();
     if (tab === 'settings' && tabChanged) await renderSettings();
   } catch (e) { if (e.message !== 'auth') $('lastErr').textContent = '⚠ ' + e.message; }
+}
+
+// ── Strategy showdown (Lab tab + Overview nudge): /api/lab, app/lab.py ──
+const LB_COL = {confluence: '#58a6ff', trend_rsi: '#d2a8ff', auto: '#f0883e', dip_buy: '#39c5cf', vol_breakout: '#f778ba'};
+const sUsd = v => usd(v, true), usdPlain = v => usd(v);
+let LAB = null, LB_ARM = null, LB_NOTE = '';
+function lbCoins() {   // coins the showdown covers, with the strategy each uses right now (settings beat the cached result)
+  const syms = (SET && SET.symbols ? SET.symbols : []).filter(s => s.enabled && CRYPTO.includes(s.market));
+  return syms.length ? syms.map(s => ({symbol: s.symbol, strategy: s.strategy})) :
+    (LAB && LAB.coins || []).filter(c => c.strategy).map(c => ({symbol: c.symbol, strategy: c.strategy}));
+}
+const lbList = a => a.length <= 1 ? a.join('') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1];
+function lbPlot(svg, d) {
+  const W = Math.max(300, svg.clientWidth || 600), H = svg.clientHeight || 300, L = 46, R = 16, T = 14, B = 34;
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  const rows = d.strategies, f = v => Math.sign(v) * Math.sqrt(Math.abs(v));      // signed square root: stretches near $0
+  const vals = rows.flatMap(r => [r.after_fees.usd, r.no_fees.usd]).concat([d.hold.usd, 0.5, -0.5]);
+  const lo = f(Math.min(...vals)) * 1.08, hi = f(Math.max(...vals)) * 1.15;
+  const X = w => L + 12 + (w / 100) * (W - L - R - 12), Y = v => T + (hi - f(v)) / (hi - lo) * (H - T - B);
+  let h = `<defs><marker id="lbArr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="context-stroke"/></marker></defs>`;
+  h += `<rect x="${X(90)}" y="${T}" width="${X(100) - X(90)}" height="${Y(0) - T}" fill="#3fb95026" stroke="#3fb95066" stroke-dasharray="3 3"/>`;
+  h += `<text class="lb-ax" x="${X(100) - 4}" y="${T + 13}" text-anchor="end" fill="#3fb950" style="fill:#56d364;font-weight:700">90% goal</text>`;
+  const ticks = [1, 5, 10, 30, 100, 300].filter(t => f(t) < hi || f(-t) > lo);
+  [0, ...ticks.flatMap(t => [t, -t])].filter(v => f(v) <= hi && f(v) >= lo).forEach(v => {
+    h += `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" stroke="${v === 0 ? '#3b4450' : '#1b222b'}" stroke-width="${v === 0 ? 1.4 : 1}"/>` +
+      `<text class="lb-ax" x="${L - 6}" y="${Y(v) + 4}" text-anchor="end">${v === 0 ? '$0' : sUsd(v).replace('.00', '')}</text>`;
+  });
+  [0, 25, 50, 75, 100].forEach(w => h += `<text class="lb-ax" x="${X(w)}" y="${H - B + 16}" text-anchor="middle">${w}%</text>`);
+  h += `<text class="lb-ax" x="${(L + W - R) / 2}" y="${H - 4}" text-anchor="middle">win rate (share of trades that made money) →</text>`;
+  if (d.hold) h += `<line x1="${L}" x2="${W - R}" y1="${Y(d.hold.usd)}" y2="${Y(d.hold.usd)}" stroke="#d29922" stroke-dasharray="5 4" stroke-width="1.2"/>` +
+    `<text class="lb-ax" x="${X(68)}" y="${Y(d.hold.usd) - 5}" style="fill:#d29922">just holding ${sUsd(d.hold.usd)}</text>`;
+  const placed = []; let labels = '';
+  rows.forEach(r => {
+    const c = LB_COL[r.strategy] || '#8b949e', a = r.after_fees, b = r.no_fees;
+    if (!a.trades && !b.trades) return;
+    const x0 = X(b.win_rate || 0), y0 = Y(b.usd), x1 = X(a.win_rate || 0), y1 = Y(a.usd);
+    h += `<line x1="${x0}" y1="${y0}" x2="${x1}" y2="${y1}" stroke="${c}" stroke-width="1.6" stroke-opacity=".75" stroke-dasharray="4 3" marker-end="url(#lbArr)"/>`;
+    h += `<circle cx="${x0}" cy="${y0}" r="5.5" fill="#0d1117" stroke="${c}" stroke-width="2"/>`;
+    h += `<circle cx="${x1}" cy="${y1}" r="7" fill="${c}" stroke="#0d1117" stroke-width="2"/>`;
+    let ly = y1 + 4; while (placed.some(p => Math.abs(p - ly) < 14)) ly += 14; placed.push(ly);
+    labels += `<text class="lb-lab" x="${x1 + 11}" y="${ly}" data-x="${x1}" fill="${c}">${esc(STRAT[r.strategy] || r.strategy)} ${sUsd(a.usd)}</text>`;
+  });
+  svg.innerHTML = h + labels;
+  svg.querySelectorAll('.lb-lab').forEach(t => {   // keep labels inside the chart: flip to the left of the dot, or pull in
+    let bb; try { bb = t.getBBox(); } catch (e) { return; }
+    if (bb.x + bb.width <= W - 2) return;
+    const x1 = +t.dataset.x;
+    if (x1 - 11 - bb.width >= L) { t.setAttribute('x', x1 - 11); t.setAttribute('text-anchor', 'end'); }
+    else { t.setAttribute('x', Math.max(L, Math.min(x1 - bb.width / 2, W - 2 - bb.width))); t.setAttribute('y', +t.getAttribute('y') + 20); }
+  });
+}
+function lbCard(r, i, d, coins) {
+  const c = LB_COL[r.strategy] || '#8b949e', a = r.after_fees, b = r.no_fees;
+  const users = coins.filter(x => x.strategy === r.strategy).map(x => shortSym(x.symbol));
+  const others = coins.filter(x => x.strategy !== r.strategy);
+  const best = i === 0 && a.usd > 0 && a.trades > 0;
+  const rank = best ? '🏆 Best after fees' : `#${i + 1}` + (a.usd > 0 ? '' : a.trades ? ' · loses money after fees' : '');
+  const wrPost = a.win_rate == null ? 0 : a.win_rate, wrPre = b.win_rate == null ? 0 : b.win_rate;
+  const armed = LB_ARM === r.strategy;
+  const btn = !others.length ? `<span class="lb-inuse">✓ In use on ${esc(lbList(users))}</span>` :
+    `<button class="lb-use ${armed ? 'arm' : best ? 'primary' : ''}" onclick="labUse('${r.strategy}')">${armed ? `Tap again to switch ${esc(lbList(others.map(x => shortSym(x.symbol))))}` : `Use on ${esc(lbList(others.map(x => shortSym(x.symbol))))}`}</button>` +
+    (users.length ? `<div class="sub mut" style="margin-top:6px;text-align:center">Already on ${esc(lbList(users))}</div>` : '');
+  return `<div class="card lb-card${best ? ' best' : ''}" style="--c:${c}">
+    <div class="lb-rank">${rank}</div><div class="lb-name">${strat(r.strategy)}</div>
+    <div class="lb-num ${cls(a.usd)}">${sUsd(a.usd)}<small>after fees</small></div>
+    <div class="lb-gap">${a.trades ? `With no fees: <b class="${cls(b.usd)}">${sUsd(b.usd)}</b> · fees took <b class="dn">${usdPlain(r.fees_cost_usd)}</b>` : 'No trades in this stretch: its rules never lined up.'}</div>
+    <div class="lb-wr"><div class="lb-wrk"><span>Win rate <b style="color:var(--txt)">${a.win_rate == null ? '—' : Math.round(wrPost) + '%'}</b> after fees</span><span>${b.win_rate == null ? '' : Math.round(wrPre) + '% with no fees'}</span></div>
+      <div class="lb-track"><div class="pre" style="width:${Math.max(wrPre, 2)}%"></div><div class="post" style="width:calc(${Math.max(wrPost, 1.5)}% - 2px)"></div><div class="goal" title="90% goal"></div></div></div>
+    <div class="lb-stats"><span>Trades <b>${a.trades}</b></span><span>Worst dip <b>${a.worst_dip_pct.toFixed(1)}%</b></span><span>vs just holding <b class="${cls(a.usd - d.hold.usd)}">${sUsd(a.usd - d.hold.usd)}</b></span></div>
+    <svg class="spark" viewBox="0 0 300 46" preserveAspectRatio="none" id="lbS-${r.strategy}"></svg>
+    ${btn}</div>`;
+}
+function lbSpark(svg, a, b) {
+  const all = a.concat(b, [0]); const lo = Math.min(...all), hi = Math.max(...all), sp = (hi - lo) || 1, H = 46;
+  const pts = v => v.map((y, i) => `${(i / Math.max(1, v.length - 1) * 300).toFixed(1)},${(H - 3 - (y - lo) / sp * (H - 6)).toFixed(1)}`).join(' ');
+  const z = (H - 3 - (0 - lo) / sp * (H - 6)).toFixed(1), last = a[a.length - 1] || 0;
+  svg.innerHTML = `<line x1="0" x2="300" y1="${z}" y2="${z}" stroke="#2b333d" stroke-dasharray="3 3" vector-effect="non-scaling-stroke"/>` +
+    (b.length > 1 ? `<polyline points="${pts(b)}" fill="none" stroke="#6e7681" stroke-width="1.2" stroke-dasharray="3 3" vector-effect="non-scaling-stroke"/>` : '') +
+    (a.length > 1 ? `<polyline points="${pts(a)}" fill="none" stroke="${last >= 0 ? 'var(--up)' : 'var(--dn)'}" stroke-width="1.8" vector-effect="non-scaling-stroke"/>` : '');
+}
+async function renderLab() {
+  const [d, set] = await Promise.all([api('/api/lab'), SET ? Promise.resolve(SET) : api('/api/settings').catch(() => null)]);
+  if (set) SET = set;
+  LAB = d;
+  const coins = lbCoins();
+  $('lbRun').disabled = !!d.running;
+  $('lbMsg').innerHTML = d.running ? 'Replaying… this takes about a minute.' : d.error ? '⚠ ' + esc(d.error) : LB_NOTE;
+  if (!d.strategies || !d.strategies.length) {
+    $('lbHead').textContent = d.running ? 'Replaying every strategy on your coins…' : 'No crypto coins to replay yet.';
+    $('lbSub').textContent = d.running ? 'Loading about six months of candles for each coin, then running every strategy twice: with fees and without.' : 'Add a crypto coin to the watchlist in Settings.';
+    $('lbPlot').innerHTML = ''; $('lbList').innerHTML = ''; $('lbFoot').innerHTML = ''; return;
+  }
+  $('lbWhen').textContent = 'replayed ' + ago(d.ts);
+  const rows = d.strategies, top = rows[0], winners = rows.filter(r => r.after_fees.usd > 0 && r.after_fees.trades);
+  const cur = [...new Set(coins.map(c => c.strategy))].map(k => rows.find(r => r.strategy === k)).filter(Boolean);
+  const names = lbList(coins.map(c => shortSym(c.symbol)));
+  const days = d.from && d.to ? Math.round((new Date(d.to) - new Date(d.from)) / 864e5) : null;
+  $('lbHead').innerHTML = winners.length
+    ? `<em>${esc(STRAT[top.strategy])}</em> would have kept ${sUsd(top.after_fees.usd)} on your ${usdPlain(d.account_usd)}. ` +
+      (rows.length - winners.length ? `<s>${rows.length - winners.length} of ${rows.length}</s> strategies lose money once fees are paid.` : '')
+    : `<s>Every strategy</s> lost money after fees on ${esc(names)}. Sitting out was the winning move.`;
+  $('lbSub').innerHTML = `Every strategy replayed on ${esc(names)} over the last ${days ? days + ' days' : 'six months'} of ${esc(ivl((d.coins.find(c => c.interval) || {}).interval || '60m'))} candles, ` +
+    `using the bot's own buy, sell and stop rules${d.regime ? ' and its 50-day market check' : ''}, with Coinbase's ${(+d.fee_pct).toFixed(1)}% fee on every buy and every sell. ` +
+    (cur.length ? `Your coins use <b>${cur.map(r => esc(STRAT[r.strategy])).join(' and ')}</b> now.` : '');
+  lbPlot($('lbPlot'), d);
+  $('lbList').innerHTML = rows.map((r, i) => lbCard(r, i, d, coins)).join('');
+  rows.forEach(r => { const el = $('lbS-' + r.strategy); if (el) lbSpark(el, r.after_fees.curve_usd || [], r.no_fees.curve_usd || []); });
+  const pre = rows.filter(r => r.no_fees.trades).map(r => r.no_fees.win_rate), post = rows.filter(r => r.after_fees.trades).map(r => r.after_fees.win_rate);
+  $('lbFoot').innerHTML = `<h2>About the 90% goal</h2>
+    <div class="rd-say">With no fees these strategies win <b>${pre.length ? Math.round(Math.min(...pre)) + '–' + Math.round(Math.max(...pre)) + '%' : '—'}</b> of trades. ` +
+    `Once each round trip pays about ${(2 * d.fee_pct).toFixed(1)}%, most of those small wins turn into small losses and the win rate drops to <b>${post.length ? Math.round(Math.min(...post)) + '–' + Math.round(Math.max(...post)) + '%' : '—'}</b>. ` +
+    `No strategy here gets near 90%. A high win rate on its own doesn't pay anyway: many small wins and a few big losses can still lose money. What decides the result is the top number on each card, the money kept after fees. ` +
+    `The cheapest way up is fewer, bigger trades (Slow trend confluence) and lower fees: Coinbase's fee drops at higher monthly volume, and limit orders pay less than market orders.</div>
+    <div class="sub mut" style="margin-top:10px">${esc(d.minute_note || '')} Past prices are no promise: confirm a switch with a few weeks of paper trading before going live.</div>`;
+}
+async function labUse(k) {
+  if (LB_ARM !== k) { LB_ARM = k; renderLab(); setTimeout(() => { if (LB_ARM === k) { LB_ARM = null; if (document.querySelector('nav button.on').dataset.t === 'lab') renderLab(); } }, 6000); return; }
+  LB_ARM = null;
+  try {
+    const set = await api('/api/settings');
+    const syms = set.symbols.map(s => ({...s}));
+    syms.forEach(s => { if (s.enabled && CRYPTO.includes(s.market) && s.strategy !== k) { s.strategy = k; s.params = {}; if (s.interval === '1m') s.interval = '60m'; } });
+    SET = await post('/api/settings', {symbols: syms});
+    LB_NOTE = `<span class="up">Switched to ${esc(STRAT[k])}. It applies from the next check.</span>`;
+  } catch (e) { LB_NOTE = '⚠ ' + esc(e.message); }
+  renderLab();
+}
+async function labRun() { try { await post('/api/lab/run'); $('lbMsg').textContent = 'Replaying… this takes about a minute.'; $('lbRun').disabled = true; } catch (e) { $('lbMsg').textContent = '⚠ ' + e.message; } }
+async function renderLabNudge() {
+  const d = await api('/api/lab'), el = $('lbNudge');
+  const top = d.strategies && d.strategies[0];
+  if (!SET) SET = await api('/api/settings').catch(() => null);
+  LAB = d;
+  const coins = lbCoins(), off = top ? coins.filter(c => c.strategy !== top.strategy) : [];
+  if (!top || !(top.after_fees.usd > 0) || !top.after_fees.trades || !off.length) { el.style.display = 'none'; return; }
+  const now = d.strategies.find(r => r.strategy === off[0].strategy);
+  el.style.display = '';
+  $('lbN1').textContent = `${STRAT[top.strategy]} beat your current strategy on ${lbList(off.map(c => shortSym(c.symbol)))}`;
+  $('lbN2').textContent = `Last ${d.from && d.to ? Math.round((new Date(d.to) - new Date(d.from)) / 864e5) + ' days' : 'six months'}, after fees: ${sUsd(top.after_fees.usd)} vs ${now ? sUsd(now.after_fees.usd) + ' with ' + STRAT[now.strategy] : '—'}. See the showdown.`;
 }
 
 // ── Trade radar (Radar tab + Overview teaser): /api/radar, app/radar.py ──
