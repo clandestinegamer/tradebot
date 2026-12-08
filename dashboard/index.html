@@ -121,6 +121,51 @@
     .cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;align-items:start}
     #t-settings>button{max-width:420px}
   }
+  /* Trade radar (Radar tab + Overview teaser): how close each coin is to a buy */
+  .rd-hero{display:grid;grid-template-columns:1fr;gap:14px;align-items:center;padding:18px;border-color:#24414a;background:
+    radial-gradient(90% 120% at 50% 0%,#0f2e2a 0%,transparent 60%),linear-gradient(180deg,#0f171a,#0d1117)}
+  .rd-scope{position:relative;width:100%;max-width:330px;margin:0 auto;aspect-ratio:1}
+  .rd-scope svg{width:100%;height:100%;display:block;overflow:visible}
+  .rd-ring{fill:none;stroke:#1f3b3a;stroke-width:.8} .rd-ring.core{fill:#3fb95014;stroke:#3fb95066}
+  .rd-axis{stroke:#1a2f2f;stroke-width:.6}
+  .rd-lbl{font-size:6.5px;fill:#5f8a84;font-weight:650;letter-spacing:.06em;text-transform:uppercase}
+  .rd-sweep{transform-origin:0 0;animation:rdspin 4s linear infinite}
+  @keyframes rdspin{to{transform:rotate(360deg)}}
+  @media (prefers-reduced-motion:reduce){.rd-sweep{animation:none;opacity:0}.rd-blip .halo{animation:none}}
+  .rd-blip{cursor:pointer} .rd-blip text{font-size:7px;font-weight:700;fill:#e6edf3;paint-order:stroke;stroke:#0d1117;stroke-width:2.2px}
+  .rd-blip .halo{animation:rdping 2.4s ease-out infinite;transform-box:fill-box;transform-origin:center}
+  @keyframes rdping{0%{opacity:.7;transform:scale(1)}100%{opacity:0;transform:scale(2.6)}}
+  .rd-lock{fill:none;stroke:var(--warn);stroke-width:1.4;stroke-dasharray:3 2.5}
+  .rd-head{font-size:24px;font-weight:760;letter-spacing:-.01em;line-height:1.2}
+  .rd-sub{font-size:14px;color:#b7c4cf;margin-top:6px;line-height:1.45}
+  .rd-block{margin-top:12px;padding:10px 12px;border-radius:10px;background:#2a2010;border:1px solid #5c4515;font-size:13.5px;line-height:1.45}
+  .rd-block b{color:var(--warn)}
+  .rd-keys{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:12px;color:var(--mut);margin-top:12px}
+  .rd-keys i{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:5px;vertical-align:-1px}
+  .rd-coins{display:grid;grid-template-columns:1fr;gap:12px}
+  .rd-coin{scroll-margin-top:12px;transition:border-color .3s} .rd-coin.flash{border-color:var(--acc)}
+  .rd-coin .top{display:flex;justify-content:space-between;align-items:center;gap:8px}
+  .rd-name{font-size:18px;font-weight:720}
+  .chip{font-size:11px;font-weight:750;letter-spacing:.05em;text-transform:uppercase;padding:3px 9px;border-radius:99px;white-space:nowrap}
+  .chip.ready{background:#1a3a24;color:var(--up)} .chip.watching{background:#132a44;color:var(--acc)} .chip.blocked{background:#3a2e12;color:var(--warn)}
+  .chip.holding{background:#2a1f4a;color:#b392f0} .chip.warming,.chip.off,.chip.error{background:#21262d;color:var(--mut)}
+  .segs{display:flex;gap:4px;margin:12px 0 8px} .segs i{flex:1;height:7px;border-radius:99px;background:#21262d} .segs i.on{background:var(--up)}
+  .rd-say{font-size:14px;line-height:1.45}
+  .rd-trig{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin-top:10px;padding:10px 12px;border-radius:10px;background:#0b1017;border:1px solid var(--line);font-size:13px}
+  .rd-trig b{font-size:17px;font-variant-numeric:tabular-nums}
+  .rd-list{margin-top:10px;font-size:13.5px}
+  .rd-row{display:grid;grid-template-columns:20px 1fr auto;gap:8px;align-items:baseline;padding:6px 0;border-top:1px solid #1c232b}
+  .rd-row:first-child{border-top:0}
+  .rd-row .ic{font-weight:800;text-align:center} .rd-row .ic.y{color:var(--up)} .rd-row .ic.n{color:var(--mut)} .rd-row .ic.g{color:var(--warn)}
+  .rd-row .v{color:var(--mut);font-size:12.5px;text-align:right;font-variant-numeric:tabular-nums;max-width:46vw}
+  @media (min-width:760px){.rd-row .v{max-width:190px}}
+  .rd-row small{display:block;color:var(--mut);font-size:12px}
+  .rd-teaser{display:flex;align-items:center;gap:12px;cursor:pointer;border-color:#24414a}
+  .rd-teaser svg{flex:none;width:54px;height:54px}
+  .rd-teaser .t1{font-weight:700} .rd-teaser .t2{font-size:13px;color:var(--mut);margin-top:2px}
+  .rd-teaser::after{content:'›';margin-left:auto;color:var(--mut);font-size:24px}
+  @media (min-width:760px){ .rd-hero{grid-template-columns:330px 1fr;gap:24px} .rd-coins{grid-template-columns:1fr 1fr} }
+  @media (min-width:980px){ .rd-coins{grid-template-columns:1fr 1fr 1fr} }
 </style>
 </head>
 <body>
@@ -167,6 +212,7 @@
       <div class="eyebrow" style="margin-top:14px">Last closed trades, after fees</div>
       <div class="streak" id="scStreak"></div>
     </div>
+    <div class="card rd-teaser" id="rdTeaser" onclick="document.querySelector('nav button[data-t=signals]').click()" style="display:none"><svg viewBox="-110 -110 220 220" id="rdMini"></svg><div><div class="t1" id="rdT1"></div><div class="t2" id="rdT2"></div></div></div>
     <div class="cols"><div class="col">
     <div class="card" id="okCard">
       <div class="okhead"><span class="okicon" id="okIcon"></span><div><div class="oktitle" id="okTitle">—</div><div class="sub" id="okSub"></div></div></div>
@@ -217,7 +263,20 @@
   </section>
 
   <!-- SIGNALS -->
-  <section class="tab" id="t-signals"><div class="card"><h2>Signals &amp; decisions</h2><div id="signals"></div></div></section>
+  <!-- RADAR: how close each coin is to a buy, rule by rule, and what blocks it. Decisions log below. -->
+  <section class="tab" id="t-signals">
+    <div class="card rd-hero">
+      <div class="rd-scope"><svg id="rdScope" viewBox="-110 -110 220 220" role="img" aria-label="Trade radar"></svg></div>
+      <div><div class="eyebrow">Trade radar · <span id="rdTick" style="text-transform:none;letter-spacing:0;font-weight:500"></span></div>
+        <div class="rd-head" id="rdHead">Scanning…</div>
+        <div class="rd-sub" id="rdSub"></div>
+        <div id="rdBlock"></div>
+        <div class="rd-keys"><span><i style="background:var(--up)"></i>ready to buy</span><span><i style="background:var(--acc)"></i>getting closer</span><span><i style="background:var(--warn)"></i>blocked</span><span><i style="background:#b392f0"></i>holding</span></div>
+        <div class="sub mut" style="margin-top:10px;font-size:12px">The closer a dot is to the middle, the more of its buy rules pass right now. Tap a dot for its checklist.</div></div>
+    </div>
+    <div class="rd-coins" id="rdCoins"></div>
+    <div class="card"><h2><span>Signals &amp; decisions</span><span class="mut">every setup the rules found</span></h2><div id="signals"></div></div>
+  </section>
 
   <!-- INSIGHTS -->
   <section class="tab" id="t-insights">
@@ -328,7 +387,7 @@
 </main>
 <nav>
   <button class="on" data-t="home">Overview</button><button data-t="trades">Journal</button>
-  <button data-t="signals">Signals</button><button data-t="insights">Insights</button><button data-t="settings">Settings</button>
+  <button data-t="signals">Radar</button><button data-t="insights">Insights</button><button data-t="settings">Settings</button>
 </nav>
 </div>
 
@@ -643,6 +702,7 @@ async function load(tabChanged) {
     if (tab === 'home') {
       await renderScore();
       await renderConditions(); await renderLongTerm();
+      renderRadar(true).catch(() => {});
     }
     if (tab === 'trades') {
       const j = await api('/api/journal?limit=60');
@@ -656,6 +716,7 @@ async function load(tabChanged) {
         <div class="sub">${num(x.qty)} @ ${num(x.price)} · ${when(x.ts)} · ${esc(x.mode)}${x.slippage_pct != null ? ' · slip ' + (+x.slippage_pct).toFixed(3) + '%' : ''}</div></div>`).join('') : '<div class="empty">No orders yet.</div>';
     }
     if (tab === 'signals') {
+      await renderRadar(false);
       const g = await api('/api/signals?limit=100');
       $('signals').innerHTML = g.length ? g.map(x => { const veto = /^AI|blocked|skipped|failed|filtered/.test(x.outcome);
         return `<div class="item"><div class="top"><span><span class="tag ${veto ? 'veto' : x.action}">${x.action}</span>${esc(x.key.split(':')[1])}</span><span class="mut" style="font-weight:400;font-size:13px">${when(x.ts)}</span></div>
@@ -664,6 +725,77 @@ async function load(tabChanged) {
     if (tab === 'insights') await renderInsights();
     if (tab === 'settings' && tabChanged) await renderSettings();
   } catch (e) { if (e.message !== 'auth') $('lastErr').textContent = '⚠ ' + e.message; }
+}
+
+// ── Trade radar (Radar tab + Overview teaser): /api/radar, app/radar.py ──
+const RD_COL = {ready: 'var(--up)', watching: 'var(--acc)', blocked: 'var(--warn)', holding: '#b392f0', warming: 'var(--mut)', error: 'var(--dn)'};
+const RD_WORD = {ready: 'Ready', watching: 'Watching', blocked: 'Blocked', holding: 'Holding', warming: 'Warming up', off: 'Off', error: 'No data'};
+const shortSym = k => String(k).split(':').pop().replace(/[-/](USD|USDT|KRW)$/, '').replace(/^KRW-/, '');
+const gapTxt = g => g == null ? '' : (g > 0 ? '+' : '') + g.toFixed(1) + '%';
+function rdScope(svg, d, mini) {
+  const rows = d.symbols.filter(r => r.status !== 'off');
+  let h = '<defs><linearGradient id="rdG' + (mini ? 'm' : '') + '" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#3fb950" stop-opacity="0"/><stop offset="1" stop-color="#3fb950" stop-opacity=".35"/></linearGradient></defs>';
+  h += '<circle class="rd-ring" r="100"/><circle class="rd-ring" r="67"/><circle class="rd-ring core" r="26"/>';
+  if (!mini) h += '<line class="rd-axis" x1="-100" y1="0" x2="100" y2="0"/><line class="rd-axis" x1="0" y1="-100" x2="0" y2="100"/>' +
+    '<text class="rd-lbl" x="0" y="-29" text-anchor="middle">ready</text><text class="rd-lbl" x="0" y="-70" text-anchor="middle">close</text><text class="rd-lbl" x="0" y="-103" text-anchor="middle">far</text>';
+  h += `<g class="rd-sweep"><path d="M0 0 L100 0 A100 100 0 0 0 ${(100 * Math.cos(-0.9)).toFixed(1)} ${(100 * Math.sin(-0.9)).toFixed(1)} Z" fill="url(#rdG${mini ? 'm' : ''})"/></g>`;
+  if (d.common_block) h += '<circle class="rd-lock" r="34"/>';
+  rows.forEach((r, i) => {
+    const a = -Math.PI / 2 + (i + 0.5) * 2 * Math.PI / Math.max(rows.length, 1);
+    const rad = r.status === 'holding' ? 12 : r.status === 'ready' ? 14 : 30 + (1 - (r.score || 0)) * 64;
+    const x = (rad * Math.cos(a)).toFixed(1), y = (rad * Math.sin(a)).toFixed(1), c = RD_COL[r.status] || 'var(--mut)';
+    const big = r.key === d.closest && !mini;
+    h += `<g class="rd-blip" onclick="rdJump('${esc(r.key)}')">` +
+      (r.status === 'ready' || big ? `<circle class="halo" cx="${x}" cy="${y}" r="${mini ? 9 : 6}" fill="${c}"/>` : '') +
+      `<circle cx="${x}" cy="${y}" r="${mini ? 9 : big ? 6.5 : 5}" fill="${c}" stroke="#0d1117" stroke-width="1.5"/>` +
+      (mini ? '' : `<text x="${x}" y="${+y - 9}" text-anchor="middle">${esc(shortSym(r.symbol))}</text>`) + '</g>';
+  });
+  svg.innerHTML = h;
+}
+function rdJump(key) {
+  const tab = document.querySelector('nav button.on').dataset.t;
+  if (tab !== 'signals') { document.querySelector('nav button[data-t=signals]').click(); setTimeout(() => rdJump(key), 600); return; }
+  const el = document.getElementById('rd-' + key.replace(/[^\w-]/g, '_')); if (!el) return;
+  el.scrollIntoView({behavior: 'smooth', block: 'start'}); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 1600);
+}
+function rdHeadline(d) {
+  const by = k => d.symbols.find(r => r.key === k);
+  const ready = d.symbols.filter(r => r.status === 'ready'), hold = d.symbols.filter(r => r.status === 'holding');
+  const c = by(d.closest);
+  if (ready.length) return [`${ready.map(r => shortSym(r.symbol)).join(', ')} ${ready.length === 1 ? 'is' : 'are'} ready to buy`, 'Every rule passes. The bot buys at its next check.'];
+  if (!c) return hold.length ? [`Holding ${hold.map(r => shortSym(r.symbol)).join(', ')}`, 'No other coin is on the watchlist.'] : ['Nothing on the radar', 'Add or turn on a coin in Settings → Watchlist.'];
+  const n = c.checks.filter(x => x.ok).length, t = c.checks.length;
+  return [`Closest to a buy: ${shortSym(c.symbol)}, ${n} of ${t} rules`,
+    c.trigger_gap_pct > 0 && /high|range/i.test((c.checks.find(x => !x.ok) || {}).label || '') ? `Its buy trigger is ${num(c.trigger)}, ${c.trigger_gap_pct.toFixed(1)}% above the price now.` : c.say];
+}
+async function renderRadar(teaserOnly) {
+  const d = await api('/api/radar');
+  const [head, sub] = rdHeadline(d);
+  const blk = d.common_block;
+  const blkTxt = blk ? `<b>Nothing can buy yet.</b> ${esc(blk.label)}: ${esc(blk.detail)}${blk.gap_pct ? ` (${gapTxt(blk.gap_pct)} to go)` : ''}.` : '';
+  const tz = $('rdTeaser');
+  if (tz) { tz.style.display = d.symbols.some(r => r.status !== 'off') ? '' : 'none';
+    rdScope($('rdMini'), d, true); $('rdT1').textContent = head;
+    $('rdT2').textContent = blk ? `Blocked: ${blk.label.toLowerCase()}${blk.gap_pct ? ` (${gapTxt(blk.gap_pct)} to go)` : ''}. Tap to see every rule.` : 'Tap to see every rule for every coin.'; }
+  if (teaserOnly) return;
+  rdScope($('rdScope'), d, false);
+  $('rdHead').textContent = head; $('rdSub').textContent = sub || '';
+  $('rdTick').textContent = 'updated ' + ago(new Date(d.ts * 1000).toISOString());
+  $('rdBlock').innerHTML = blkTxt ? `<div class="rd-block">${blkTxt}</div>` : '';
+  const order = {ready: 0, blocked: 1, watching: 1, holding: 2, warming: 3, error: 4, off: 5};
+  const rows = [...d.symbols].sort((a, b) => (order[a.status] - order[b.status]) || ((b.score || 0) - (a.score || 0)));
+  $('rdCoins').innerHTML = rows.map(r => {
+    const ok = r.checks.filter(x => x.ok).length;
+    const segs = r.checks.length ? `<div class="segs">${r.checks.map(x => `<i class="${x.ok ? 'on' : ''}"></i>`).join('')}</div>` : '';
+    const trigLbl = r.status === 'holding' ? 'Stop-loss' : /dip|long-term/i.test((r.checks.find(x => !x.ok) || {}).label || '') && !/high|range/i.test(r.checks.map(x => x.label).join()) ? 'Key level' : 'Buy trigger';
+    const trig = r.trigger != null && r.status !== 'off' ? `<div class="rd-trig"><span class="mut">${trigLbl}</span><span><b>${num(r.trigger)}</b> <span class="${r.trigger_gap_pct > 0 ? 'mut' : r.status === 'holding' ? 'dn' : 'up'}">${gapTxt(r.trigger_gap_pct)}</span></span></div>` : '';
+    const list = r.checks.map(x => `<div class="rd-row"><span class="ic ${x.ok ? 'y' : 'n'}">${x.ok ? '✓' : '○'}</span><span>${esc(x.label)}${x.hint ? `<small>${esc(x.hint)}</small>` : ''}</span><span class="v">${esc(x.now)}${x.ok ? '' : `<small>needs ${esc(x.need)}</small>`}</span></div>`).join('') +
+      (r.gates || []).filter(g => !g.ok).map(g => `<div class="rd-row"><span class="ic g">🔒</span><span>${esc(g.label)}<small>${esc(g.detail)}</small></span><span class="v">${g.gap_pct ? gapTxt(g.gap_pct) : ''}</span></div>`).join('');
+    return `<div class="card rd-coin" id="rd-${esc(r.key.replace(/[^\w-]/g, '_'))}">
+      <div class="top"><span><span class="rd-name">${esc(r.symbol)}</span> <span class="mut" style="font-size:13px">${MKT[r.market] || ''} · ${ivl(r.interval)}</span></span><span class="chip ${r.status}">${RD_WORD[r.status] || r.status}</span></div>
+      <div class="sub" style="margin-top:2px">${strat(r.strategy)}${r.mode ? ' · ' + esc(r.mode) : ''}${r.price ? ' · now ' + num(r.price) : ''}</div>
+      ${segs}<div class="rd-say">${esc(r.say)}</div>${trig}${list ? `<div class="rd-list">${list}</div>` : ''}</div>`;
+  }).join('') || '<div class="card empty">No coins on the watchlist.</div>';
 }
 
 // Claude's API bill next to the paper account's profit, so you can see if the bot pays for its AI.
@@ -700,7 +832,7 @@ async function renderScore() {
   $('scStreak').innerHTML = r.length ? `<svg viewBox="0 0 600 52" preserveAspectRatio="none"><line x1="0" x2="600" y1="26" y2="26" stroke="#30363d" vector-effect="non-scaling-stroke"/>` +
     r.map((x, i) => { const h = Math.max(2, Math.abs(x.net_usd) / mx * 24), up = x.net_usd > 0;
       return `<rect x="${(i * bw + 2).toFixed(1)}" width="${(bw - 4).toFixed(1)}" y="${up ? 26 - h : 26}" height="${h}" rx="2" fill="var(--${up ? 'up' : 'dn'})"><title>${esc(x.symbol)} ${usd(x.net_usd, true)} (fees ${usd(x.fees_usd)})</title></rect>`; }).join('') + '</svg>'
-    : '<span class="zero">No closed trades yet. Slow strategies can wait days for a setup; the Signals tab shows what the bot is waiting for.</span>';
+    : '<span class="zero">No closed trades yet. Slow strategies can wait days for a setup; the Radar tab shows what the bot is waiting for.</span>';
 }
 function scChart(d) {
   const svg = $('scChart'), W = 600, H = 150, pts = d.curve;
