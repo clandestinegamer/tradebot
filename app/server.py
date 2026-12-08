@@ -501,6 +501,11 @@ def build_app(cfg: Config | None = None, engine: Engine | None = None, run_loop:
         eq = e.equity_krw()
         return scorecard(store, eq, store.get("start_equity") or eq, e._usdkrw(), range)
 
+    @app.get("/api/radar", dependencies=[Depends(auth)])
+    def radar_view():
+        from .radar import radar
+        return radar(engine)
+
     @app.get("/api/conditions", dependencies=[Depends(auth)])
     def conditions():
         return engine.signals.status()

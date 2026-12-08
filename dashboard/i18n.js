@@ -222,6 +222,19 @@
     "Couldn't get this data right now, so this check is skipped.": '지금은 이 데이터를 가져올 수 없어 이 점검을 건너뜁니다.',
     'Tap a line to see what it measures.': '항목을 누르면 무엇을 측정하는지 볼 수 있습니다.', 'Reading:': '측정값:',
     'Overview': '개요', 'Journal': '일지', 'Signals': '신호', 'Insights': '분석', 'Settings': '설정',
+    // trade radar
+    'Radar': '레이더', 'Scanning…': '살펴보는 중…', 'every setup the rules found': '규칙이 찾은 모든 조건',
+    'ready to buy': '매수 준비됨', 'getting closer': '가까워지는 중', 'blocked': '차단됨', 'holding': '보유 중',
+    'Ready': '준비됨', 'Watching': '지켜보는 중', 'Blocked': '차단됨', 'Holding': '보유 중', 'Warming up': '데이터 수집 중', 'No data': '데이터 없음',
+    'Buy trigger': '매수 기준가', 'Stop-loss': '손절가', 'Key level': '핵심 가격',
+    'The closer a dot is to the middle, the more of its buy rules pass right now. Tap a dot for its checklist.': '점이 가운데에 가까울수록 지금 통과한 매수 규칙이 많습니다. 점을 누르면 점검표가 보입니다.',
+    'Tap to see every rule for every coin.': '눌러서 코인별 모든 규칙을 확인하세요.',
+    'Up over the last week': '지난 1주 상승', 'Up over the last month': '지난 1달 상승', 'Above its trend line': '추세선 위',
+    'Short trend above long trend': '단기 추세가 장기 추세 위', 'More buying than selling': '매도보다 매수가 많음',
+    'Breaks its 1-week high': '1주 최고가 돌파', 'Last 4 hours trending up': '최근 4시간 상승 추세', 'Not overbought': '과매수 아님',
+    'In an uptrend': '상승 추세', 'Above its long-term average': '장기 평균 위', 'Trend is strong': '추세가 강함', 'Fresh trigger': '새 매수 신호',
+    'Still above its long-term average': '여전히 장기 평균 위', 'Sharp short drop': '짧고 급한 하락', 'Jumps past today\'s range': '오늘 변동폭 돌파',
+    'Market regime': '시장 국면', 'Market conditions': '시장 상황', 'Bot paused': '봇 일시정지',
   };
 
   const STOP = {'🔒 trailing stop': '🔒 추적 손절', '↑ stop': '↑ 손절', 'stop': '손절'};
