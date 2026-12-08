@@ -216,6 +216,12 @@ def symbol_radar(engine, s) -> dict:
                    say=f"Holding since {_px(pos.avg_price)} ({(price / pos.avg_price - 1) * 100:+.1f}%). "
                        f"Stop at {_px(pos.stop)}" + (f" ({stop_gap:+.1f}%)" if stop_gap is not None else "")
                        + (f", target {_px(pos.target)} ({tgt:+.1f}%)" if tgt is not None else "") + ".")
+        sell = engine.pending_sell(s.key) if hasattr(engine, "pending_sell") else None
+        if sell:
+            mins = max(0, round((sell["expires"] - time.time()) / 60))
+            out["sell_order"] = {"limit": sell["limit"], "minutes_left": mins}
+            out["say"] += (f" Selling: limit sell waiting at {_px(sell['limit'])} for {mins} more min "
+                           "(maker fee); if it doesn't fill, it sells at the market.")
         return out
 
     order = engine.pending_order(s.key) if hasattr(engine, "pending_order") else None

@@ -120,6 +120,8 @@ class ExecutionCfg:
     maker_orders: bool = True        # crypto buys rest as post-only LIMIT orders (maker fee) instead of market orders
     maker_wait_minutes: int = 30     # …cancelled if not filled within this many minutes (the trade is skipped)
     maker_offset_pct: float = 0.05   # …placed this % below the price when the signal fired
+    maker_exits: bool = True         # (with maker_orders) strategy sells rest as post-only LIMIT sells too; unfilled after maker_wait_minutes
+                                     # → sold at market (stops and take-profits are always market orders)
 
 
 @dataclass

@@ -69,6 +69,24 @@ class PaperExecutor:
     def cancel_maker_buy(self, s: SymbolCfg, order: dict, fx: float) -> Fill | None:
         return None   # nothing rests anywhere in paper mode, and partial fills aren't simulated
 
+    # ── maker exits: a post-only limit sell that rests until the price trades through it ──
+    def place_maker_sell(self, s: SymbolCfg, qty: float, limit: float, fx: float) -> str:
+        return f"paper-limit-sell-{int(time.time())}"
+
+    def poll_maker_sell(self, s: SymbolCfg, order: dict, price: float, fx: float) -> tuple[str, Fill | None]:
+        """Simulated fill: only when a live price trades ABOVE the limit. Fills at the limit, no slippage,
+        maker fee. Returns ("open" | "filled" | "dead", fill)."""
+        limit = float(order["limit"])
+        if not price > limit:
+            return "open", None
+        value = order["qty"] * limit * fx
+        fee = value * (self.cfg.maker_fee_rate(s.market) or self.cfg.fee_rate(s.market))
+        self.store.set("paper_cash", self.cash_krw() + value - fee)
+        return "filled", Fill(True, order["qty"], limit, fee, order_id=order["order_id"])
+
+    def cancel_maker_sell(self, s: SymbolCfg, order: dict, fx: float) -> Fill | None:
+        return None
+
     def sell(self, s: SymbolCfg, qty: float, price: float, fx: float) -> Fill:
         px = price * (1 - SLIPPAGE)
         value = qty * px * fx
@@ -207,6 +225,16 @@ class LiveExecutor:
         f = self.coinbase.order_status(order["order_id"])
         fill = self._coinbase_fill(f, fx)
         return fill if fill.ok else None
+
+    # ── maker exits (Coinbase only) ──
+    def place_maker_sell(self, s: SymbolCfg, qty: float, limit: float, fx: float) -> str:
+        return self.coinbase.sell_limit_post_only(s.symbol, qty, limit)
+
+    def poll_maker_sell(self, s: SymbolCfg, order: dict, price: float, fx: float) -> tuple[str, Fill | None]:
+        return self.poll_maker_buy(s, order, price, fx)     # same order-status call for either side
+
+    def cancel_maker_sell(self, s: SymbolCfg, order: dict, fx: float) -> Fill | None:
+        return self.cancel_maker_buy(s, order, fx)
 
     def _etrade_held(self, symbol: str) -> float:
         return self.etrade.holdings().get(symbol, (0.0, 0.0))[0]

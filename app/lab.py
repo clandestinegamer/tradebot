@@ -92,7 +92,8 @@ def compute(engine, bars: int = BARS) -> dict:
         fee = cfg.fee_rate(s.market)
         fee_pct = fee * 100
         mfee = cfg.maker_fee_rate(s.market) if cfg.execution.maker_orders else None
-        maker = MakerSim(mfee, cfg.execution.maker_offset_pct / 100) if mfee is not None else None
+        maker = (MakerSim(mfee, cfg.execution.maker_offset_pct / 100, exits=cfg.execution.maker_exits)
+                 if mfee is not None else None)
         if maker:
             maker_pct = mfee * 100
         coin = {"symbol": s.symbol, "market": s.market, "interval": s_run.interval, "strategy": s.strategy,
@@ -134,6 +135,7 @@ def compute(engine, bars: int = BARS) -> dict:
         "ts": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "account_usd": round(account_usd, 2), "fee_pct": fee_pct, "maker_fee_pct": maker_pct, "bars": bars,
         "maker_orders": bool(cfg.execution.maker_orders),
+        "maker_exits": bool(cfg.execution.maker_orders and cfg.execution.maker_exits),
         "regime": bool(cfg.regime.enabled),
         "from": min((c["from"] for c in ok if c["from"]), default=None),
         "to": max((c["to"] for c in ok if c["to"]), default=None),
