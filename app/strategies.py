@@ -416,8 +416,106 @@ class Confluence:
         return Signal("BUY", why, live_price, a, snap)
 
 
+class Minute:
+    """60-second analysis: a quick breakout rule on 1-MINUTE candles, decided once per closed minute.
+
+    The bot checks the market every 60 seconds; with this strategy each check looks at the minute that just
+    closed. Stops and the take-profit run on every live price tick in between.
+
+    BUY  when ALL of:
+      • price closes above the highest high of the last `breakout` minutes (default 1440 = a fresh 24-hour high;
+        240 = 4-hour high trades ~1.5× as often but lost more in testing)
+      • the short trend is up: 20-minute EMA > 60-minute EMA > 240-minute average (the last ~4 hours rising)
+      • volume confirms (optional, vol_mult = 0 = off): that minute traded ≥ vol_mult × the average minute of
+        the last `breakout` minutes
+      • not overbought: RSI(14) < rsi_max
+    SELL when any of:
+      • take-profit: price is take_profit_pct above the entry (placed as a real-time target)
+      • the short trend breaks: 20-minute EMA falls below the 60-minute EMA (only if exit_on_trend = 1;
+        off by default — in testing it cut trades after tiny moves and lost more)
+      • time limit: still open after max_hold minutes
+      • the engine's stop-loss / trailing stop (real time)
+    Fees: on Coinbase (~1.2% a side) a round trip costs ~2.4%, so the take-profit defaults to 6% and stops are
+    widened with atr_scale (a 1-minute ATR is ~0.05–0.1% of the price, far smaller than the fees): about 4% stop.
+    Honest result (docs/minute-strategy.md): on BTC 1-minute data from 2025–2026 no setting made money after
+    Coinbase fees, and none clearly beat zero even before fees. Use it on paper to watch the bot work.
+
+    Two safety switches the engine reads (set per coin in params):
+      use_regime    = 0  the 50-day market-regime check is NOT applied (it judges a months-long trend; this
+                         rule holds for minutes to hours and has its own 4-hour trend check). 1 = apply it.
+      claude_review = 0  no Claude review per buy: at one check a minute this could fire several times a day and
+                         drain the Claude budget. 1 = review every buy like the slow strategies.
+    """
+
+    name = "minute"
+    uses_forming_bar = False
+    DEFAULTS = dict(breakout=1440, vol_mult=0.0, rsi_max=80.0, take_profit_pct=6.0, max_hold=4320,
+                    exit_on_trend=0, atr_scale=30.0, use_regime=0, claude_review=0)
+
+    def __init__(self, **params):
+        _check(params, self.DEFAULTS)
+        p = {**self.DEFAULTS, **params}
+        self.breakout, self.max_hold = int(p["breakout"]), int(p["max_hold"])
+        self.vol_mult, self.rsi_max = float(p["vol_mult"]), float(p["rsi_max"])
+        self.take_profit_pct, self.atr_scale = float(p["take_profit_pct"]), float(p["atr_scale"])
+        self.exit_on_trend = bool(int(p["exit_on_trend"]))
+        self.use_regime, self.claude_review = bool(int(p["use_regime"])), bool(int(p["claude_review"]))
+        self.params = p
+        self.min_bars = max(self.breakout, 240) + 10
+
+    def prepare(self, candles: pd.DataFrame) -> Prepared:
+        df = add_all(candles, 20, 60, 240)
+        n = self.breakout
+        df["hh"] = df["high"].rolling(n, min_periods=n).max().shift(1)
+        df["vol_n"] = df["volume"].rolling(n, min_periods=n).mean().shift(1)
+        p = Prepared(df)
+        p.pos_of = {ts: k for k, ts in enumerate(p.index)}
+        return p
+
+    def evaluate(self, candles: pd.DataFrame, position: Position | None, live_price: float,
+                 progress: float | None = None) -> Signal:
+        if len(candles) < self.min_bars:
+            return Signal("HOLD", f"warming up ({len(candles)}/{self.min_bars} candles)")
+        p = self.prepare(candles)
+        return self.decide(p, len(p) - 1, position, live_price, progress)
+
+    def decide(self, p: Prepared, i: int, position: Position | None, live_price: float,
+               progress: float | None = None) -> Signal:
+        if i + 1 < self.min_bars:
+            return Signal("HOLD", f"warming up ({i + 1}/{self.min_bars} candles)")
+        last = p.row(i)
+        snap = _snapshot(last)
+        if any(math.isnan(_num(last[k])) for k in ("hh", "vol_n", "atr", "rsi", "long_ma")):
+            return Signal("HOLD", "indicators not ready", snapshot=snap)
+        a = last["atr"] * self.atr_scale
+        snap["breakout_level"] = round(last["hh"], 4)
+
+        if position:
+            if self.exit_on_trend and last["ema_fast"] < last["ema_slow"]:
+                return Signal("SELL", "short trend broke: 20-minute EMA fell below the 60-minute EMA",
+                              live_price, a, snap)
+            start = getattr(p, "pos_of", {}).get(position.entry_bar)
+            if start is not None and self.max_hold and i - start >= self.max_hold:
+                return Signal("SELL", f"time limit: held {i - start} minutes", live_price, a, snap)
+            return Signal("HOLD", "holding: short trend intact", live_price, a, snap)
+
+        if not last["close"] > last["hh"]:
+            return Signal("HOLD", "no breakout", live_price, a, snap)
+        span = f"{self.breakout // 60}-hour" if self.breakout % 60 == 0 else f"{self.breakout}-minute"
+        why = f"broke the {span} high"
+        if not (last["ema_fast"] > last["ema_slow"] > last["long_ma"]):
+            return _filtered(f"{why}, but the last 4 hours are not trending up", live_price, a, snap)
+        if last["rsi"] >= self.rsi_max:
+            return _filtered(f"{why}, but RSI {last['rsi']:.0f} is overbought", live_price, a, snap)
+        vx = last["volume"] / last["vol_n"] if last["vol_n"] > 0 else 0.0
+        snap["volume_x"] = round(vx, 2)
+        if self.vol_mult and vx < self.vol_mult:
+            return _filtered(f"{why}, but volume is light ({vx:.1f}× avg)", live_price, a, snap)
+        return Signal("BUY", f"{why} on {vx:.1f}× average volume (RSI {last['rsi']:.0f})", live_price, a, snap)
+
+
 STRATEGIES = {"trend_rsi": TrendRSI, "vol_breakout": VolBreakout, "dip_buy": DipBuy, "auto": AutoSwitch,
-              "confluence": Confluence}
+              "confluence": Confluence, "minute": Minute}
 
 
 def get_strategy(name: str, params: dict | None = None):

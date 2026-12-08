@@ -30,7 +30,7 @@ def is_usd(market: str) -> bool:
 
 def is_us_stock(market: str) -> bool:
     return market in US_STOCK_MARKETS
-VALID_STRATEGIES = {"trend_rsi", "vol_breakout", "dip_buy", "auto", "confluence"}
+VALID_STRATEGIES = {"trend_rsi", "vol_breakout", "dip_buy", "auto", "confluence", "minute"}
 
 
 @dataclass
@@ -449,6 +449,10 @@ def validate(cfg: Config) -> None:
             raise ValueError(f"{s.symbol}: unknown market '{s.market}'")
         if s.strategy not in VALID_STRATEGIES:
             raise ValueError(f"{s.symbol}: unknown strategy '{s.strategy}'")
+        if s.strategy == "minute":
+            if not is_crypto(s.market):
+                raise ValueError(f"{s.symbol}: the 1-minute strategy is for crypto only")
+            s.interval = "1m"   # the strategy is built for 1-minute candles
         if not is_crypto(s.market) and s.interval != "day":
             raise ValueError(f"{s.symbol}: stock symbols support interval 'day' only")
         try:
