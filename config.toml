@@ -212,6 +212,10 @@ risk = { stop_loss_atr = 1.5, trail_atr = 2.0 }
 #   e.g. symbol = "114800" (KODEX 인버스), market = "kis_kr", strategy = "trend_rsi", inverse = true
 #        symbol = "SH" (ProShares Short S&P 500), market = "kis_us", exchange = "AMEX", inverse = true
 # strategy = "auto" switches between trend_rsi (trending, ADX ≥ 20) and dip_buy (choppy) automatically.
+# strategy = "minute" is the 60-second check on 1-minute candles (crypto; interval is set to "1m" for you).
+#   minute: breakout=1440, vol_mult=0, take_profit_pct=6, max_hold=4320, exit_on_trend=0, atr_scale=30,
+#           use_regime=0, claude_review=0   (1 = apply the 50-day check / have Claude review each buy)
+#   It lost money after Coinbase fees in testing — see docs/minute-strategy.md. Paper only.
 
 [[symbols]]
 symbol = "BTC-USD"

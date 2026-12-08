@@ -7,7 +7,7 @@ import traceback
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
-from .ai_review import AIReviewer
+from .ai_review import AIReviewer, Review
 from .config import Config, SymbolCfg, apply_overrides, is_crypto, is_us_stock, is_usd
 from .models import Position
 from .risk import RiskManager
@@ -353,7 +353,8 @@ class Engine:
             return skip(f"skipped: {block}")
         if is_us_stock(s.market) and self.cfg.execution.pdt_guard and self.day_trades() >= 3:
             return skip("skipped: 3 day trades in 5 days already (US pattern-day-trader rule, under $25k)")
-        ok, why = self.data.regime(s.market)
+        strat = self.strategies.get(s.key)
+        ok, why = self.data.regime(s.market) if getattr(strat, "use_regime", True) else (True, "")
         if s.inverse and ok:
             return skip(f"inverse ETF only bought in a falling market: {why}")
         if not s.inverse and not ok:
@@ -399,11 +400,16 @@ class Engine:
                             key=f"dll:{day_start_utc()[:10]}")
             return skip(f"blocked by risk: {plan.reason}")
 
-        review = self.ai.review(
-            symbol=s.symbol, market=s.market, price=price, reason=sig.reason, snapshot=sig.snapshot,
-            recent_closes=list(df["close"].tail(20)), stop=plan.stop, target=plan.target,
-            portfolio={"equity_krw": round(equity), "cash_krw": round(cash),
-                       "open_positions": [p.symbol for p in positions], "today_pnl_pct": round(day_pnl, 2)})
+        if getattr(strat, "take_profit_pct", 0) > 0:
+            plan.target = price * (1 + strat.take_profit_pct / 100)
+        if getattr(strat, "claude_review", True):
+            review = self.ai.review(
+                symbol=s.symbol, market=s.market, price=price, reason=sig.reason, snapshot=sig.snapshot,
+                recent_closes=list(df["close"].tail(20)), stop=plan.stop, target=plan.target,
+                portfolio={"equity_krw": round(equity), "cash_krw": round(cash),
+                           "open_positions": [p.symbol for p in positions], "today_pnl_pct": round(day_pnl, 2)})
+        else:  # 1-minute strategy: a review per buy would drain the Claude budget (see strategies.Minute)
+            review = Review("skipped", 1.0, "Claude review is off for the 1-minute strategy")
         if notes:
             sig.reason += " [" + "; ".join(notes) + "]"
         if not review.approved:

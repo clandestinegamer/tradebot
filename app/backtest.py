@@ -55,6 +55,12 @@ GRIDS = {
         "atr_scale": [5, 15],
         "er_min": [0, 0.15],
     },
+    "minute": {
+        "breakout": [240, 1440],
+        "vol_mult": [0, 3],
+        "take_profit_pct": [3, 6],
+        "atr_scale": [10, 30],
+    },
     "dip_buy": {
         "rsi_entry": [5, 10, 15],
         "exit_ma": [5, 10],
@@ -195,6 +201,8 @@ class SymbolSim:
     def enter(self, i: int, px: float, plan, reason: str = "") -> float:
         """Buy per the risk plan; returns cash spent (net of any same-bar stop-out)."""
         fill = px * (1 + SLIP)
+        if getattr(self.strat, "take_profit_pct", 0) > 0:   # same as the engine: a real-time target
+            plan.target = px * (1 + self.strat.take_profit_pct / 100)
         cost = plan.qty * fill * self.fx
         self.pos_fee = cost * self.fee
         stop = fill - (px - plan.stop)
@@ -237,7 +245,8 @@ def run_backtest(candles: pd.DataFrame, strategy_name: str, market: str, risk: R
         if sig.action == "SELL" and sim.pos:
             cash += sim.close(px, i, sig.reason)
         elif sig.action == "BUY" and sim.pos is None:
-            allowed = regime is None or regime.get(_date_key(sim.idx[i]), True)
+            allowed = (regime is None or not getattr(sim.strat, "use_regime", True)
+                       or regime.get(_date_key(sim.idx[i]), True))
             plan = rm.plan_buy(market=market, price=px, atr=sig.atr, fx=fx, fee_rate=fee_rate,
                                equity_krw=cash, cash_krw=cash, n_open=0, trades_today=0, day_pnl_pct=0)
             if allowed and plan.ok:
@@ -282,7 +291,8 @@ def run_portfolio(specs: list[dict], risk: RiskCfg, cash: float = 10_000_000,
                 intents.append((key, i, sig, px))
         for key, i, sig, px in intents:
             sim = sims[key]
-            if regime and not regime.get(sim.market, {}).get(_date_key(sim.idx[i]), True):
+            if (regime and getattr(sim.strat, "use_regime", True)
+                    and not regime.get(sim.market, {}).get(_date_key(sim.idx[i]), True)):
                 continue
             held = [k for k, s in sims.items() if s.pos]
             group = next((g for g in (groups or []) if key in g), [])
@@ -615,7 +625,7 @@ def main() -> None:
     ap.add_argument("--market", default="binance", choices=["binance", "coinbase", "upbit", "kis_kr", "kis_us", "etrade"])
     ap.add_argument("--exchange", default="NASD")
     ap.add_argument("--interval", default="day")
-    ap.add_argument("--strategy", default="trend_rsi", choices=["trend_rsi", "vol_breakout", "dip_buy", "auto", "confluence"])
+    ap.add_argument("--strategy", default="trend_rsi", choices=["trend_rsi", "vol_breakout", "dip_buy", "auto", "confluence", "minute"])
     ap.add_argument("--bars", type=int, default=1000, help="candles of history to fetch")
     ap.add_argument("--walkforward", action="store_true", help="tune on past data, score on unseen data")
     ap.add_argument("--folds", type=int, default=4)
