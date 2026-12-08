@@ -222,6 +222,10 @@
     "Couldn't get this data right now, so this check is skipped.": '지금은 이 데이터를 가져올 수 없어 이 점검을 건너뜁니다.',
     'Tap a line to see what it measures.': '항목을 누르면 무엇을 측정하는지 볼 수 있습니다.', 'Reading:': '측정값:',
     'Overview': '개요', 'Journal': '일지', 'Signals': '신호', 'Insights': '분석', 'Settings': '설정',
+    // strategy showdown (Lab tab)
+    'Lab': '실험실', 'Replay again now': '지금 다시 돌려보기', 'with no fees': '수수료 없이', 'after Coinbase fees': '코인베이스 수수료 후',
+    'after fees': '수수료 후', 'About the 90% goal': '90% 목표에 대해', '🏆 Best after fees': '🏆 수수료 후 1위',
+    'the 90% goal: win 9 of 10 and make money': '90% 목표: 10번 중 9번 이기고 돈도 버는 것',
     // trade radar
     'Radar': '레이더', 'Scanning…': '살펴보는 중…', 'every setup the rules found': '규칙이 찾은 모든 조건',
     'ready to buy': '매수 준비됨', 'getting closer': '가까워지는 중', 'blocked': '차단됨', 'holding': '보유 중',

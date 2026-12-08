@@ -506,6 +506,16 @@ def build_app(cfg: Config | None = None, engine: Engine | None = None, run_loop:
         from .radar import radar
         return radar(engine)
 
+    @app.get("/api/lab", dependencies=[Depends(auth)])
+    def lab_view():
+        from .lab import showdown
+        return showdown(engine)
+
+    @app.post("/api/lab/run", dependencies=[Depends(auth)])
+    def lab_run():
+        from .lab import running, start
+        return {"started": start(engine), "running": running()}
+
     @app.get("/api/conditions", dependencies=[Depends(auth)])
     def conditions():
         return engine.signals.status()

@@ -231,8 +231,9 @@ class SymbolSim:
 def run_backtest(candles: pd.DataFrame, strategy_name: str, market: str, risk: RiskCfg, fee_rate: float,
                  fx: float = 1.0, cash: float = 10_000_000, params: dict | None = None,
                  regime: dict[str, bool] | None = None, start: int = 0, end: int | None = None,
-                 prepared=None) -> dict:
-    """Simulate bars [start, end) of one symbol. Earlier bars are only used to warm up indicators."""
+                 prepared=None, keep_curve: bool = False) -> dict:
+    """Simulate bars [start, end) of one symbol. Earlier bars are only used to warm up indicators.
+    keep_curve=True adds the account value after every bar as "curve"."""
     sim = SymbolSim(candles, strategy_name, market, risk, fee_rate, fx, params, prepared)
     rm = RiskManager(risk)
     end = len(candles) if end is None else end
@@ -257,8 +258,11 @@ def run_backtest(candles: pd.DataFrame, strategy_name: str, market: str, risk: R
     if sim.pos:
         cash += sim.close(sim.c[end - 1], end - 1, "end of test")
         curve[-1] = cash
-    return summarize(sim.trades, curve, start_cash, sim.c[start:end], sim.bars_in_market, params or {},
-                     alloc=min(1.0, risk.max_position_pct / 100))
+    res = summarize(sim.trades, curve, start_cash, sim.c[start:end], sim.bars_in_market, params or {},
+                    alloc=min(1.0, risk.max_position_pct / 100))
+    if keep_curve:
+        res["curve"] = curve
+    return res
 
 
 def run_portfolio(specs: list[dict], risk: RiskCfg, cash: float = 10_000_000,
