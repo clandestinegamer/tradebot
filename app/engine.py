@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 import traceback
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
@@ -292,6 +293,11 @@ class Engine:
                 return
             self._scale(s, self.store.position(s.key), price, fx)
 
+        # resting limit buy from an earlier signal: filled, still waiting, or expired
+        if not pos and self._check_maker(s, price, fx):
+            return
+        pos = pos or self.store.position(s.key)
+
         # 2) strategy
         strat = self.strategies[s.key]
         # slow strategies (confluence) need more history than the default history_bars
@@ -327,6 +333,10 @@ class Engine:
         try:
             pos = self.store.position(key)
             s = self.cfg.symbol(key)
+            if s and not pos and self.pending_order(key):
+                self.last_prices[key] = price
+                self._check_maker(s, price, self.data.fx(s))
+                return
             if not pos or not s:
                 return
             self.last_prices[key] = price
@@ -418,34 +428,101 @@ class Engine:
             self.store.event(f"{s.symbol}: buy vetoed — {review.reason}")
             return
 
+        if self._maker_on(s):
+            return self._place_maker(s, sig, price, fx, bar_id, plan, review)
         fill = self.ex.buy(s, plan.qty, price, fx)
         if not fill.ok:
             skip(f"order failed: {fill.message}")
             self.store.event(f"{s.symbol}: buy failed — {fill.message}", "error")
             self.notify(f"⚠️ {s.symbol} buy failed: {fill.message}", key=f"buyfail:{s.key}")
             return
-        stop = fill.price - (price - plan.stop)  # re-anchor to the actual fill price
-        target = fill.price + (plan.target - price) if plan.target > 0 else 0.0
+        self._record_buy(s, fill, price, fx, bar_id, sig.reason, sig.atr, sig.snapshot,
+                         price - plan.stop, plan.target - price if plan.target > 0 else 0.0,
+                         review.decision, review.reason)
+
+    def _record_buy(self, s: SymbolCfg, fill, price: float, fx: float, bar_id: str, reason: str, atr: float,
+                    snapshot: dict, stop_dist: float, target_dist: float, ai_decision: str, ai_reason: str,
+                    maker: bool = False) -> None:
+        stop = fill.price - stop_dist  # re-anchor to the actual fill price
+        target = fill.price + target_dist if target_dist > 0 else 0.0
         opened = now_iso()
         self.store.save_position(Position(
             key=s.key, symbol=s.symbol, market=s.market, qty=fill.qty, avg_price=fill.price,
-            stop=stop, target=target, opened_at=opened, entry_bar=bar_id, entry_reason=sig.reason,
-            initial_stop=stop, highest=fill.price, entry_atr=sig.atr))
+            stop=stop, target=target, opened_at=opened, entry_bar=bar_id, entry_reason=reason,
+            initial_stop=stop, highest=fill.price, entry_atr=atr))
         self.store.set(f"entered_bar:{s.key}", bar_id)
         self.store.set(f"pos_extra:{s.key}", {"entry0": fill.price, "init_qty": fill.qty, "partial": False, "adds": 0})
         slip = (fill.price / price - 1) * 100
         self.store.add_trade(
             key=s.key, symbol=s.symbol, market=s.market, side="BUY", qty=fill.qty, price=fill.price,
-            value_krw=fill.qty * fill.price * fx, fee_krw=fill.fee_krw, pnl_krw=None, reason=sig.reason,
-            ai_decision=review.decision, ai_reason=review.reason, mode=self.ex.mode, order_id=fill.order_id,
+            value_krw=fill.qty * fill.price * fx, fee_krw=fill.fee_krw, pnl_krw=None, reason=reason,
+            ai_decision=ai_decision, ai_reason=ai_reason, mode=self.ex.mode, order_id=fill.order_id,
             expected_price=price, slippage_pct=slip, fx_usdkrw=self._usdkrw(), opened_at=opened)
-        self.store.add_signal(s.key, "BUY", sig.reason, "executed", sig.snapshot)
-        self.store.event(f"BUY {s.symbol} {fill.qty:g} @ {_fmt(fill.price)}")
+        self.store.add_signal(s.key, "BUY", reason, "executed (limit order, maker fee)" if maker else "executed",
+                              snapshot)
+        how = " · limit order (maker fee)" if maker else ""
+        self.store.event(f"BUY {s.symbol} {fill.qty:g} @ {_fmt(fill.price)}{how}")
         if self.cfg.alerts.trades:
-            self.notify(f"🟢 BUY {s.symbol} ({MKT[s.market]}) {fill.qty:g} @ {_fmt(fill.price)}\n"
-                        f"≈ ₩{fill.qty * fill.price * fx:,.0f} · stop {_fmt(stop)}\n{sig.reason}"
-                        + (f"\n🤖 {review.reason}" if review.decision == "approve" else "")
+            self.notify(f"🟢 BUY {s.symbol} ({MKT[s.market]}) {fill.qty:g} @ {_fmt(fill.price)}{how}\n"
+                        f"≈ ₩{fill.qty * fill.price * fx:,.0f} · stop {_fmt(stop)}\n{reason}"
+                        + (f"\n🤖 {ai_reason}" if ai_decision == "approve" else "")
                         + (" [paper]" if self.ex.mode == "paper" else ""))
+
+    # ── maker-first buys ─────────────────────────────────────────────
+    # Instead of paying the taker fee with a market order, a buy signal places a post-only LIMIT order a hair
+    # below the price and waits up to maker_wait_minutes for the price to come back to it. Filled: the position
+    # opens at the limit price with the (about half as big) maker fee. Not filled: the order is cancelled and that
+    # trade is skipped — the honest cost of maker orders is that the trades that run away without you are missed.
+    def _maker_on(self, s: SymbolCfg) -> bool:
+        supported = getattr(self.ex, "maker_supported", None)
+        return bool(self.cfg.execution.maker_orders and supported and supported(s))
+
+    def pending_order(self, key: str) -> dict | None:
+        return self.store.get(f"maker:{key}")
+
+    def _place_maker(self, s: SymbolCfg, sig, price: float, fx: float, bar_id: str, plan, review) -> None:
+        ex = self.cfg.execution
+        limit = price * (1 - ex.maker_offset_pct / 100)
+        try:
+            order_id = self.ex.place_maker_buy(s, plan.qty, limit, fx)
+        except Exception as e:
+            self.store.add_signal(s.key, "BUY", sig.reason, f"order failed: {e}", sig.snapshot)
+            self.store.event(f"{s.symbol}: limit buy failed — {e}", "error")
+            self.notify(f"⚠️ {s.symbol} limit buy failed: {e}", key=f"buyfail:{s.key}")
+            return
+        now = time.time()
+        self.store.set(f"maker:{s.key}", {
+            "order_id": order_id, "qty": plan.qty, "limit": limit, "price": price, "placed": now,
+            "expires": now + ex.maker_wait_minutes * 60, "bar_id": bar_id, "reason": sig.reason, "atr": sig.atr,
+            "snapshot": sig.snapshot, "stop_dist": price - plan.stop,  # same distance below the fill as planned
+            "target_dist": (plan.target - price) if plan.target > 0 else 0.0,
+            "ai_decision": review.decision, "ai_reason": review.reason})
+        self.store.add_signal(s.key, "BUY", sig.reason,
+                              f"limit order placed at {_fmt(limit)} (waits {ex.maker_wait_minutes} min)", sig.snapshot)
+        self.store.event(f"{s.symbol}: limit buy {plan.qty:g} @ {_fmt(limit)} placed — "
+                         f"waiting up to {ex.maker_wait_minutes} min for a maker fill")
+
+    def _check_maker(self, s: SymbolCfg, price: float, fx: float) -> bool:
+        """Fill, keep or cancel a resting limit buy. Returns True while an order is still resting."""
+        o = self.pending_order(s.key)
+        if not o:
+            return False
+        state, fill = self.ex.poll_maker_buy(s, o, price, fx)
+        if state == "open" and time.time() >= o["expires"]:
+            fill = self.ex.cancel_maker_buy(s, o, fx)
+            state = "expired"
+        if state == "open":
+            return True
+        self.store.set(f"maker:{s.key}", None)
+        if fill and fill.ok:
+            self._record_buy(s, fill, o["price"], fx, o["bar_id"], o["reason"], o["atr"], o["snapshot"],
+                             o["stop_dist"], o["target_dist"], o["ai_decision"], o["ai_reason"], maker=True)
+        else:
+            why = (f"limit {_fmt(o['limit'])} not reached in {self.cfg.execution.maker_wait_minutes} min — "
+                   "price ran away, trade skipped" if state == "expired" else "limit order was cancelled")
+            self.store.add_signal(s.key, "BUY", o["reason"], f"missed: {why}", o["snapshot"])
+            self.store.event(f"{s.symbol}: {why}")
+        return False
 
     def _alloc_mult(self, s: SymbolCfg) -> tuple[float, str]:
         """Risk multiplier from the symbol's latest monthly re-test."""

@@ -164,7 +164,11 @@ class StopWatcher(threading.Thread):
         return [p for p in self.e.swing_positions() if market_filter(p.market)]
 
     def _codes(self, market: str) -> list[str]:
-        return sorted({p.symbol for p in self._swing_keys(lambda m: m == market)})
+        """Coins to watch: held positions plus coins with a resting limit buy (maker orders fill on live ticks)."""
+        pending = getattr(self.e, "pending_order", lambda k: None)
+        cfg = getattr(self.e, "cfg", None)
+        waiting = {s.symbol for s in (cfg.symbols if cfg else []) if s.market == market and pending(s.key)}
+        return sorted({p.symbol for p in self._swing_keys(lambda m: m == market)} | waiting)
 
     def run(self) -> None:
         threading.Thread(target=self._poll_loop, daemon=True, name="stop-poll").start()

@@ -40,6 +40,9 @@ etrade = 0.05                 # $0 commission; small allowance for regulatory fe
 kis_kr = 0.10                 # includes an allowance for the sell-side transaction tax
 kis_us = 0.25
 
+[maker_fees]                  # per side, in %, for limit orders that rest on the book (maker_orders above)
+coinbase = 0.60               # Advanced Trade lowest tier maker fee — check yours (Settings → Fees)
+
 [risk.market_risk_mult]       # scale risk-per-trade by market (ATR sizing already shrinks jumpy assets;
 upbit  = 0.75                 #  this adds a margin for crypto's 24/7 gaps and weekend moves)
 binance = 0.75
@@ -61,6 +64,9 @@ stale_seconds      = 300      # skip buys if the latest trade price is more than
 us_retries         = 2        # unfilled US limit order: re-price twice…
 us_step_pct        = 0.5      # …0.5% further each time, then cancel whatever is left
 fast_stops         = true     # real-time stops: Upbit/Coinbase/Binance live price feeds; stocks every 10 s
+maker_orders       = true     # Coinbase buys rest as post-only LIMIT orders: maker fee (~0.6%) instead of taker (~1.2%)
+maker_wait_minutes = 30       # …cancelled if the price doesn't come back to it within 30 min (that trade is skipped)
+maker_offset_pct   = 0.05     # …placed 0.05% below the price at the signal
 
 [alerts]                      # Telegram / KakaoTalk keys go in .env
 trades = true                 # message on every buy and sell
