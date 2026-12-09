@@ -259,6 +259,15 @@
   .cc-rec{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:6px 0 12px}
   .cc-rec div{background:#0b1017;border:1px solid var(--line);border-radius:10px;padding:8px 10px;font-size:12px;color:var(--mut)}
   .cc-rec b{display:block;font-size:15px;color:var(--txt);font-variant-numeric:tabular-nums}
+  .cc-road{margin:4px 0 12px;padding:12px;border-radius:12px;background:#0b1017;border:1px solid var(--line)}
+  .cc-road h3{margin:0;font-size:14px;display:flex;justify-content:space-between;gap:8px;align-items:baseline}
+  .cc-road h3 span{font-size:12px;color:var(--mut);font-weight:500}
+  .cc-bar{position:relative;height:12px;border-radius:99px;background:#1c232d;margin:24px 0 22px}
+  .cc-bar i{position:absolute;left:0;top:0;bottom:0;border-radius:99px;background:var(--up)}
+  .cc-bar u{position:absolute;top:-4px;bottom:-4px;width:2px;background:#8b949e;text-decoration:none}
+  .cc-bar u.goal{background:var(--warn)} .cc-bar u b{position:absolute;top:-17px;transform:translateX(-50%);font-size:10.5px;color:var(--mut);white-space:nowrap;font-weight:600}
+  .cc-bar u.goal b{color:var(--warn);top:18px}
+  .cc-road p{margin:6px 0 0;font-size:13px;line-height:1.5}
   .tag.who{background:#21262d;color:var(--mut)} .tag.who.bot{background:#2a1f4a;color:#b392f0}
   @media (max-width:979px){ #t-trade .col{display:contents} .qt-hero{order:1} #qtCoach{order:2} .qt-ticket{order:3} #qtPos{order:4} #qtOrdersCard{order:5} #qtFillsCard{order:6} #qtLearn{order:7} }
   @media (max-width:420px){ nav button{font-size:11.5px;padding:14px 0} }
@@ -1039,7 +1048,7 @@ async function renderCoach() {
   const st = v.study, c = v.coin, be = st ? st.break_even_win_rate : null, base = esc((c && c.symbol || '').split('-')[0]);
   $('ccSub').textContent = v.running ? 'studying…' : st ? 'paper · learned from ' + (st.coins || []).length + ' coins' : '';
   if (c) {
-    const ms = c.matches.map(m => `<div class="cc-m"><b>${esc(m.label)}</b> <span class="cc-pass${m.passes && !m.vetoed ? ' ok' : ''}">${m.vetoed ? 'your trades vetoed it' : m.passes ? 'learned · ' + esc(v.styles[m.style].label) : 'not learned'}</span><br>
+    const ms = c.matches.map(m => `<div class="cc-m"><b>${esc(m.label)}</b> <span class="cc-pass${m.passes && !m.vetoed ? ' ok' : ''}">${m.vetoed ? 'your trades vetoed it' : m.passes ? 'learned · ' + esc(m.style_label) : 'not learned'}</span><br>
       <span class="mut">${Object.entries(m.styles || {}).map(([k, x]) => `${esc(v.styles[k].label)}: <b style="color:var(--txt)">${x.n ? x.win_rate + '% win' : '—'}</b>${x.n ? ` (needs ${st.styles[k].break_even_win_rate}%), <span class="${cls(x.avg_pct)}">${pct(x.avg_pct)}</span> a trade after fees` : ''}`).join(' · ')}</span></div>`).join('');
     const a = c.auto, last = c.last;
     const auto = v.mode !== 'paper' ? '<div class="cc-auto mut" style="font-size:13px">The coach only trades the paper account. It is off in live mode.</div>' :
@@ -1064,13 +1073,36 @@ function ccLearn(v) {
   $('ccLearn').innerHTML = `<div class="cc-rec">${rec}</div>
     <div style="font-size:13.5px;line-height:1.5;margin-bottom:8px">Replayed <b>${st.coins.length} coins</b> hour by hour (${esc(st.from)} to ${esc(st.to)}), buying ${new Set(st.setups.map(s => s.setup)).size} setups and selling each one ${Object.keys(st.styles).length} ways, with a ${st.fee_pct}% fee each way. Learned on the months before ${esc(st.split)}, then checked on the months after, which it hadn't seen.
     <b>${st.learned.length ? st.learned.length + ' combination' + (st.learned.length > 1 ? 's' : '') + ' paid after fees in both.' : 'Nothing paid after fees in both.'}</b></div>
-    ${bw ? `<div class="cc-verdict ${bw.avg_pct > 0 ? 'go' : 'no'}" style="font-size:13.5px;font-weight:550">90% goal: the highest win rate found was <b>${bw.win_rate}%</b> (${esc(bw.label)}, ${esc(st.styles[bw.style].label)}, ${bw.n} trades), and it made <b>${pct(bw.avg_pct)}</b> a trade after fees. A win here means profit after both fees.</div>` : ''}
+    ${ccRoad(v)}
     <div class="cc-pre" style="margin:10px 0 4px">${Object.entries(st.styles).map(([k, x]) => `<button class="${k === sty ? 'on' : ''}" onclick="CC.style='${k}';ccLearn(CC.v)">${esc(x.label)}</button>`).join('')}</div>
     <div class="sub mut" style="font-size:12.5px;margin-bottom:4px">${esc(S.label)}: ${esc(S.blurb)}. Sells after ${S.max_hold_h / 24} days if neither is hit. Needs <b style="color:var(--txt)">${S.break_even_win_rate}%</b> wins to break even.</div>
     ${rows.map(s => `<div class="cc-row"><span>${esc(s.label)} <span class="cc-pass${s.passes ? ' ok' : ''}">${s.passes ? 'learned' : s.setup === 'any' ? 'baseline' : '✗'}</span></span>
       <b class="${cls(s.check.avg_pct)}">${s.check.n ? pct(s.check.avg_pct) : '—'}</b><b>${s.check.n ? s.check.win_rate + '%' : '—'}</b>
       <span class="sub">Before: ${s.learn.n} trades, ${ccWr(s.learn)}, ${pct(s.learn.avg_pct)} avg · after: ${s.check.n} trades. ${esc(s.why)}${mine[s.setup] ? ` Real trades in this setup: ${mine[s.setup].all.n}, ${usd(mine[s.setup].all.usd, true)}.` : ''}</span></div>`).join('')}
     <div class="sub mut" style="font-size:12px;margin-top:8px">Columns: average per trade after fees, and win rate, on the unseen months. Your own Trade-tab trades are saved with their setup; once ${v.rules.veto_n}+ trades on a setup lose money, the coach stops trading it.</div>`;
+}
+function ccRoad(v) {   // progress toward the 90% goal, over every round the coach has studied
+  const st = v.study, bd = st && st.board; if (!bd) return '';
+  const g = bd.goal, bp = bd.best_paying, ba = bd.best_any, pr = v.progress || [];
+  const L = x => Math.max(0, Math.min(100, x || 0)).toFixed(1) + '%';
+  const next = st.epoch ? Math.max(0, Math.round((st.epoch + v.rules.ttl_h * 3600 - Date.now() / 1000) / 3600 * 10) / 10) : null;
+  let spark = '';
+  if (pr.length > 1) {
+    const W = 300, H = 40, X = i => (i / (pr.length - 1) * W).toFixed(1), lo = 50, Y = x => (H - 2 - (Math.max(lo, x || lo) - lo) / (100 - lo) * (H - 4)).toFixed(1);
+    spark = `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="width:100%;height:40px;margin-top:8px">
+      <line x1="0" x2="${W}" y1="${Y(g)}" y2="${Y(g)}" stroke="#d29922" stroke-dasharray="3 3" vector-effect="non-scaling-stroke"/>
+      <polyline points="${pr.map((p, i) => X(i) + ',' + Y(p.best_any)).join(' ')}" fill="none" stroke="#8b949e" stroke-width="1.5" vector-effect="non-scaling-stroke"/>
+      ${pr.some(p => p.best_paying != null) ? `<polyline points="${pr.map((p, i) => X(i) + ',' + Y(p.best_paying)).join(' ')}" fill="none" stroke="#3fb950" stroke-width="2" vector-effect="non-scaling-stroke"/>` : ''}</svg>
+      <div class="sub mut" style="font-size:11.5px">Each round, 50-100%: <span class="up">best win rate that pays</span>${pr.some(p => p.best_paying != null) ? '' : ' (none yet)'} · <span>best win rate of any kind</span> · <span style="color:var(--warn)">90% goal</span></div>`;
+  }
+  return `<div class="cc-road"><h3>Road to ${g}%<span>round ${st.round || pr.length || 1} · tried ${bd.plans_tried} of ${bd.plans_total} ways to sell × ${bd.setups} setups</span></h3>
+    <div class="cc-bar"><i style="width:${L(bp && bp.win)}"></i>${ba ? `<u style="left:${L(ba.win)}"><b>${ba.win}%</b></u>` : ''}<u class="goal" style="left:${L(g)}"><b>${g}%</b></u></div>
+    <p>${bd.reached ? `<b class="up">Reached:</b> ${bp.win}% of trades won and it made ${pct(bp.avg)} a trade after fees (${esc(bp.label)}, ${esc(bp.plan_label)}).`
+      : bp ? `<b>Best that also pays after fees: ${bp.win}% win</b>, ${pct(bp.avg)} a trade (${esc(bp.label)}, ${esc(bp.plan_label)}). Not at ${g}% yet.`
+      : `<b>Best that also pays after fees: none yet.</b>`}</p>
+    ${ba && !(bp && ba.win === bp.win) ? `<p class="mut">Highest win rate of any kind: <b style="color:var(--txt)">${ba.win}%</b> (${esc(ba.label)}, ${esc(ba.plan_label)}), but it lost <span class="dn">${pct(ba.avg)}</span> a trade, because it needs ${ba.break_even}% wins to break even.</p>` : ''}
+    ${spark}
+    <p class="mut" style="font-size:12px">Keeps learning on its own: every ${v.rules.ttl_h} h it studies the newest candles, tries ${'40'} new ways to sell and re-tests the best so far${next != null ? ` (next round in about ${next} h)` : ''}. It never loosens the test to reach ${g}%: a win means profit after both fees, on months it hadn't seen.</p></div>`;
 }
 async function ccAuto(on, preset) {
   if (CC.busy) return; CC.busy = true;

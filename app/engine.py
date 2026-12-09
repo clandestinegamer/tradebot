@@ -282,6 +282,7 @@ class Engine:
             try:   # trade coach autopilot (off unless switched on per coin on the Trade tab; paper only)
                 from . import coach
                 coach.autopilot(self)
+                coach.keep_learning(self)   # a new study round every few hours: fresh candles, new exit plans
             except Exception as e:
                 log.warning("trade coach failed: %s", e)
             try:
