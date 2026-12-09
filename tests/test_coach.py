@@ -327,3 +327,72 @@ def test_market_mode_ignores_timed_plans_and_45s_loop_is_idle(monkeypatch):
     monkeypatch.setattr(coach, "time_entry", lambda *a: called.append(a))
     coach.fast_tick(eng)
     assert called == []
+
+
+def _bad_study(eng):
+    def cell(sid, style, avg, n=60):
+        s = {"n": n, "wins": 20, "win_rate": 33.0, "avg_pct": avg, "total_pct": avg * n}
+        return {"id": f"{sid}:{style}", "setup": sid, "style": style, "passes": False, "check": s, "all": s,
+                "learn": s}
+    eng.store.set(coach.KEY, {"epoch": time.time(), "learned": [], "setups": [
+        cell("up", "swing", -1.5), cell("up", "flip", -2.5), cell("down", "swing", -0.9),
+        cell("any", "swing", -0.5), cell("high", "runner", -0.2, n=5)]})
+
+
+def test_practice_mode_trades_the_least_bad_showing_setup_and_labels_it(monkeypatch):
+    eng, sym, data = make()
+    data.px = 100.0
+    monkeypatch.setattr(coach, "start", lambda *a, **k: False)
+    _bad_study(eng)
+    monkeypatch.setattr(coach, "setup_now", lambda e, s, *a: {"ready": True, "tags": ["up", "high"],
+                                                             "setups": ["up", "high"]})
+    coach.set_auto(eng, sym.key, True, 25)
+    coach.autopilot(eng)                                     # strict track: nothing passed, no trade
+    assert eng.store.position(sym.key) is None
+    coach.set_auto(eng, sym.key, True, 25, practice=True)
+    eng.store.set(f"coach:bar:{sym.key}", None)
+    coach.autopilot(eng)
+    pos = eng.store.position(sym.key)                        # "up" swing: best showing ("high" has too few, "any" not on best)
+    assert pos and abs(pos.avg_price - pos.stop - 5.0) < 1e-6
+    t = eng.store.trades()[0]
+    assert "practice · Uptrend [Swing]" in t["reason"]
+    b = qt.board(eng, sym.key)
+    assert b["fills"][0]["who"] == "practice" and b["position"]["who"] == "practice"
+    data.px = 112.0
+    qt.sell(eng, sym.key, 100)
+    rec = coach.records(eng)
+    assert rec["practice"]["n"] == 1 and rec["practice"]["wins"] == 1 and rec["practice_by_setup"]["up"]["n"] == 1
+    assert eng.store.get(coach.KEY)["learned"] == []        # practice never counts as learned
+
+
+def test_practice_can_pin_a_setup_and_style(monkeypatch):
+    eng, sym, data = make()
+    data.px = 100.0
+    monkeypatch.setattr(coach, "start", lambda *a, **k: False)
+    _bad_study(eng)
+    monkeypatch.setattr(coach, "setup_now", lambda e, s, *a: {"ready": True, "tags": ["up"], "setups": ["up"]})
+    coach.set_auto(eng, sym.key, True, 10, practice=True, p_setup="up", p_style="flip")
+    coach.autopilot(eng)
+    assert "Uptrend [Quick flip]" in eng.store.trades()[0]["reason"]
+    eng2, sym2, data2 = make()
+    data2.px = 100.0
+    _bad_study(eng2)
+    coach.set_auto(eng2, sym2.key, True, 10, practice=True, p_setup="down")
+    coach.autopilot(eng2)                                    # pinned setup isn't showing: waits
+    assert eng2.store.position(sym2.key) is None
+    assert "practice: waiting for Downtrend" in eng2.store.get(f"coach:last:{sym2.key}")["why"]
+    import pytest
+    with pytest.raises(ValueError):
+        coach.set_auto(eng2, sym2.key, True, 10, p_setup="nope")
+
+
+def test_practice_options_and_view(monkeypatch):
+    eng, sym, _ = make()
+    monkeypatch.setattr(coach, "start", lambda *a, **k: False)
+    _bad_study(eng)
+    monkeypatch.setattr(coach, "setup_now", lambda e, s, *a: {"ready": True, "tags": ["up"], "setups": ["up"]})
+    coach.set_auto(eng, sym.key, False, 25, practice=True)
+    v = coach.view(eng, sym.key)
+    opts = {o["id"]: o for o in v["coin"]["practice_options"]}
+    assert opts["any"]["avg_pct"] == -0.5 and opts["up"]["style"] == "swing" and opts["high"]["avg_pct"] is None
+    assert v["coin"]["practice_now"][0]["setup"] == "up"

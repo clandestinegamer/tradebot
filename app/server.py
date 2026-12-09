@@ -93,6 +93,9 @@ class CoachAutoBody(BaseModel):
     on: bool = False
     preset: int = 25                  # % of cash per coach buy
     timed: bool | None = None         # True = time entries: limit buy on a short dip, checked every 45 s
+    practice: bool | None = None      # True = practice mode: trade the best setup even though none pays yet
+    p_setup: str | None = None        # practice: "best" or a setup id
+    p_style: str | None = None        # practice: "best" or flip | swing | runner
 
 
 class QuickBody(BaseModel):
@@ -590,7 +593,8 @@ def build_app(cfg: Config | None = None, engine: Engine | None = None, run_loop:
     def coach_auto(body: CoachAutoBody):
         from . import coach
         try:
-            coach.set_auto(engine, body.key, body.on, body.preset, body.timed)
+            coach.set_auto(engine, body.key, body.on, body.preset, body.timed, body.practice, body.p_setup,
+                           body.p_style)
         except ValueError as ex:
             raise HTTPException(400, str(ex))
         return coach.view(engine, body.key)

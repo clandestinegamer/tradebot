@@ -490,7 +490,9 @@ def on_entry(engine, s, price: float, reason: str, manual: bool) -> None:
             "key": s.key, "symbol": s.symbol, "who": who_from(reason, manual), "opened": time.time(),
             "price": price, "reason": (reason or "")[:120], "tags": seen.get("tags", []),
             "setups": seen.get("setups", []), "rsi": seen.get("rsi"), "chg24": seen.get("chg24"),
-            "style": _style_of(reason), "pnl_krw": 0.0, "cost_krw": 0.0, "fx": engine.data.fx(s) or 1.0})
+            "style": _style_of(reason), "practice": PRACTICE_TAG in (reason or ""),
+            "chosen": next((sid for sid, lb in SETUP_LABEL.items() if f"{lb} [" in (reason or "")), None),
+            "pnl_krw": 0.0, "cost_krw": 0.0, "fx": engine.data.fx(s) or 1.0})
     except Exception:
         pass
 
@@ -507,7 +509,7 @@ def on_exit(engine, key: str, pnl_krw: float, cost_krw: float, closed: bool, rea
             return
         fx = o.get("fx") or 1.0
         rec = {k: o.get(k) for k in ("key", "symbol", "who", "price", "reason", "tags", "setups", "rsi", "chg24",
-                                     "style")}
+                                     "style", "practice", "chosen")}
         rec.update(opened=o["opened"], closed=time.time(), held_h=round((time.time() - o["opened"]) / 3600, 1),
                    pnl_usd=round(o["pnl_krw"] / fx, 4),
                    pnl_pct=round(o["pnl_krw"] / o["cost_krw"] * 100, 2) if o["cost_krw"] else None,
@@ -535,7 +537,15 @@ def records(engine) -> dict:
         if ts:
             by_setup[sid] = {w: _record([t for t in ts if t["who"] == w]) for w in WHO_LABEL
                              if any(t["who"] == w for t in ts)} | {"all": _record(ts)}
-    return {"by_who": by_who, "by_setup": by_setup, "recent": list(reversed(log[-8:])), "total": len(log)}
+    prac = [t for t in log if t.get("practice")]
+    prac_by = {}
+    for t in prac:
+        sid = t.get("chosen") or "any"
+        prac_by.setdefault(sid, []).append(t)
+    return {"by_who": by_who, "by_setup": by_setup, "recent": list(reversed(log[-8:])), "total": len(log),
+            "practice": _record(prac), "practice_by_setup": {k: _record(v) for k, v in prac_by.items()},
+            "practice_recent": [{k: t.get(k) for k in ("symbol", "pnl_usd", "pnl_pct", "held_h", "exit", "closed",
+                                                        "style")} for t in reversed(prac[-6:])]}
 
 
 def vetoed(engine, sid: str) -> bool:
@@ -545,10 +555,12 @@ def vetoed(engine, sid: str) -> bool:
 
 # ── autopilot: the coach trades a coin through the Trade tab ─────────
 def auto_cfg(engine, key: str) -> dict:
-    return {"on": False, "preset": 25, "timed": False, **((engine.store.get(AUTO) or {}).get(key) or {})}
+    return {"on": False, "preset": 25, "timed": False, "practice": False, "p_setup": "best", "p_style": "best",
+            **((engine.store.get(AUTO) or {}).get(key) or {})}
 
 
-def set_auto(engine, key: str, on: bool, preset: int = 25, timed: bool | None = None) -> dict:
+def set_auto(engine, key: str, on: bool, preset: int = 25, timed: bool | None = None,
+             practice: bool | None = None, p_setup: str | None = None, p_style: str | None = None) -> dict:
     s = engine.cfg.symbol(key)
     if s is None or not is_crypto(s.market):
         raise ValueError("pick a coin from your watchlist")
@@ -559,14 +571,24 @@ def set_auto(engine, key: str, on: bool, preset: int = 25, timed: bool | None = 
     allc = engine.store.get(AUTO) or {}
     old = allc.get(key) or {}
     timed = bool(old.get("timed")) if timed is None else bool(timed)
+    practice = bool(old.get("practice")) if practice is None else bool(practice)
+    p_setup = p_setup or old.get("p_setup") or "best"
+    p_style = p_style or old.get("p_style") or "best"
+    if p_setup != "best" and p_setup not in SETUP_LABEL:
+        raise ValueError("unknown setup")
+    if p_style != "best" and p_style not in STYLES:
+        raise ValueError("unknown style")
     if timed and not getattr(engine.ex, "maker_supported", lambda _s: False)(s):
         raise ValueError("timed entries need limit orders, which aren't set up for this exchange")
-    allc[key] = {"on": bool(on), "preset": int(preset), "timed": timed,
+    allc[key] = {"on": bool(on), "preset": int(preset), "timed": timed, "practice": practice,
+                 "p_setup": p_setup, "p_style": p_style,
                  "since": (old.get("since") if old.get("on") else time.time()) if on else None}
     engine.store.set(AUTO, allc)
     if not (on and timed):
         engine.store.set(f"coach:armed:{key}", None)
-    how = "timed limit entries, checked every 45 s" if timed else "market buys"
+    how = ("timed limit entries, checked every 45 s" if timed else "market buys") + (
+        f"; PRACTICE MODE: trades {'its best setup' if p_setup == 'best' else SETUP_LABEL[p_setup]} even though "
+        "it hasn't paid after fees" if practice else "")
     engine.store.event(f"{s.symbol}: trade coach {'on' if on else 'off'} ({how}"
                        + (f", {preset}% of cash per buy, paper)" if on else ")"))
     return allc[key]
@@ -637,24 +659,69 @@ def _auto_one(engine, s, ac: dict, qt) -> None:
     ok = sorted((r for r in rows.values() if r["setup"] in seen["setups"] and r["id"] in st.get("learned", [])
                  and r["style"].endswith(TIMED) == timed and not vetoed(engine, r["setup"])),
                 key=lambda r: r["check"]["avg_pct"], reverse=True)
+    practice = False
+    if not ok and ac.get("practice"):   # practice mode: trade the best setup anyway, clearly labelled
+        ok = practice_pick(st, seen, ac)
+        practice = bool(ok)
     if not ok:
         shown = ", ".join(SETUP_LABEL[x] for x in seen["setups"]) or "no setup"
+        if ac.get("practice"):
+            want = "its best setup" if ac.get("p_setup", "best") == "best" else SETUP_LABEL[ac["p_setup"]]
+            return note("waited", f"practice: waiting for {want} (saw {shown})")
         return note("waited", f"saw {shown}; none has paid after fees")
     best = ok[0]
     sid, sc = best["setup"], plan(best["style"])
+    tag = PRACTICE_TAG if practice else ""
     if timed:   # don't buy now: the 45-second check looks for a short dip in the next hour
         engine.store.set(f"coach:armed:{key}", {"setup": sid, "style": best["style"], "since": time.time(),
-                                                "until": time.time() + ARM_MIN * 60, "price": seen.get("price")})
-        return note("armed", f"{SETUP_LABEL[sid]}: waiting up to {ARM_MIN} min for a short dip to buy with a "
+                                                "until": time.time() + ARM_MIN * 60, "price": seen.get("price"),
+                                                "practice": practice})
+        return note("armed", f"{tag}{SETUP_LABEL[sid]}: waiting up to {ARM_MIN} min for a short dip to buy with a "
                              "limit order")
     fx = engine.data.fx(s) or 1.0
     cash = engine.ex.cash_krw(s.market) / fx
     usd = round(cash * ac.get("preset", 25) / 100, 2)
     r = qt.buy(engine, key, usd, "market", None, sc["stop_pct"], sc["take_pct"],
-               reason=f"{qt.QUICK} {COACH_TAG}: {SETUP_LABEL[sid]} [{sc['label']}]")
-    note("bought", f"{SETUP_LABEL[sid]}, {sc['label']}: {r['message']}")
-    engine.notify(f"🤖 Trade coach bought {s.symbol} (paper): {SETUP_LABEL[sid]}, {sc['label']}. "
-                  f"Stop -{sc['stop_pct']:g}%, target +{sc['take_pct']:g}%.")
+               reason=f"{qt.QUICK} {COACH_TAG}: {tag}{SETUP_LABEL[sid]} [{sc['label']}]")
+    note("bought", f"{tag}{SETUP_LABEL[sid]}, {sc['label']}: {r['message']}")
+    engine.notify(f"🤖 Trade coach bought {s.symbol} (paper{', practice' if practice else ''}): "
+                  f"{SETUP_LABEL[sid]}, {sc['label']}. Stop -{sc['stop_pct']:g}%, target +{sc['take_pct']:g}%.")
+
+
+# ── practice mode: paper only. The coach trades its best setup even though nothing has passed the after-fee
+# test yet, so you see real buys and sells on the Trade tab and the notebook fills with live results. Practice
+# trades are labelled everywhere, kept in their own record, and never count as "learned". Like everything the
+# coach does, they ignore the strategy's 50-day market filter (that filter is why the strategy isn't buying).
+PRACTICE_TAG = "practice · "
+PRACTICE_MIN_N = 20     # a setup needs at least this many replayed trades to be picked as "best"
+
+
+def practice_pick(st: dict, seen: dict, ac: dict) -> list[dict]:
+    """The setup × style practice mode trades now: the chosen one (or, on "best", the one that did least badly
+    on the unseen newest third), only when that setup is showing on the chart right now."""
+    want, style = ac.get("p_setup", "best"), ac.get("p_style", "best")
+    timed = bool(ac.get("timed"))
+    showing = set(seen.get("setups", [])) | {"any"}
+    rows = [r for r in st.get("setups", []) if r["style"].endswith(TIMED) == timed
+            and r["setup"] in showing and (want == "best" or r["setup"] == want)
+            and (style == "best" or r["style"].removesuffix(TIMED) == style)
+            and r["all"]["n"] >= PRACTICE_MIN_N and r["check"]["n"]]
+    if want == "best":   # "Any hour" only when you pick it: as "best" it would buy every single hour
+        rows = [r for r in rows if r["setup"] != "any"]
+    return sorted(rows, key=lambda r: r["check"]["avg_pct"], reverse=True)[:1]
+
+
+def practice_options(st: dict | None, timed: bool = False) -> list[dict]:
+    """Every setup with how each style did, for the practice setup picker (best first)."""
+    out = []
+    for sid, label, _ in SETUPS:
+        cells = [r for r in (st or {}).get("setups", []) if r["setup"] == sid
+                 and r["style"].endswith(TIMED) == timed and r["all"]["n"] >= PRACTICE_MIN_N and r["check"]["n"]]
+        best = max(cells, key=lambda r: r["check"]["avg_pct"], default=None)
+        out.append({"id": sid, "label": label, "style": best and best["style"].removesuffix(TIMED),
+                    "win_rate": best and best["check"]["win_rate"], "avg_pct": best and best["check"]["avg_pct"],
+                    "n": best and best["all"]["n"]})
+    return sorted(out, key=lambda o: (o["avg_pct"] is not None, o["avg_pct"] or 0), reverse=True)
 
 
 # ── timed entries: every 45 s, buy a learned setup on a short dip with a maker limit order ──
@@ -712,7 +779,8 @@ def time_entry(engine, s, qt) -> None:
     fx = engine.data.fx(s) or 1.0
     usd = round(engine.ex.cash_krw(s.market) / fx * ac.get("preset", 25) / 100, 2)
     qt.buy(engine, key, usd, "limit", limit, sc["stop_pct"], sc["take_pct"],
-           reason=f"{qt.QUICK} {COACH_TAG}: {SETUP_LABEL[arm['setup']]} [{sc['label']}]",
+           reason=f"{qt.QUICK} {COACH_TAG}: {PRACTICE_TAG if arm.get('practice') else ''}"
+                  f"{SETUP_LABEL[arm['setup']]} [{sc['label']}]",
            expires_s=REPRICE_MIN * 60 + FAST_SECONDS)
     last("placed", f"{why}: limit buy at {limit:,.6g} (maker fee)")
 
@@ -801,5 +869,9 @@ def view(engine, key: str | None = None) -> dict:
                        "order": bool(_coach_order(engine, s.key)),
                        "limit_ok": bool(getattr(engine.ex, "maker_supported", lambda _s: False)(s)),
                        "last": engine.store.get(f"coach:last:{s.key}"),
-                       "holding": bool(_holding_by_coach(engine, s.key))}
+                       "holding": bool(_holding_by_coach(engine, s.key)),
+                       "practice_options": practice_options(st, bool(ac["timed"])),
+                       "practice_now": [{"setup": r["setup"], "label": SETUP_LABEL[r["setup"]],
+                                         "style": plan(r["style"])["label"], "check": r["check"]}
+                                        for r in practice_pick(st, seen, ac)] if st else []}
     return out
