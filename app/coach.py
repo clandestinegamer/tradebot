@@ -21,6 +21,12 @@ Three parts:
    learned style's stop and take-profit and a preset share of your cash, so the trade appears, and can be closed, on the
    Trade tab like one of yours. It sells after the style's time limit if neither level was hit. The strategy leaves it alone.
 
+4. Keeps learning. Every 4 hours (from the engine's own loop) a new round runs on the newest candles: the
+   three styles again, plus a fresh batch of exit plans from a wide grid (targets 1.5-25 %, stops 3-40 %,
+   1 to 30 days), plus the best plans so far re-tested. The Trade tab tracks the road to 90 %: the best win
+   rate among combinations that pass the after-fee walk-forward test, next to the best win rate of any kind.
+   The test is never loosened to get there.
+
 About win rate: the study shows each setup's win rate next to the break-even win rate its stop/target/fees
 need. A 90 % win rate is only possible with a target much closer than the stop, and then one stop wipes out
 many wins: what matters is profit after fees, so that's what a setup is judged on.
@@ -56,7 +62,7 @@ BARS = 4400             # about 6 months of hourly candles, like the Lab
 MIN_LEARN = 30          # trades a setup needs in the older two thirds…
 MIN_CHECK = 12          # …and in the unseen newest third before the coach trades it
 VETO_N = 10             # real trades on a setup that can veto it if they lost money
-TTL = 6 * 3600
+TTL = 4 * 3600         # a new study round (fresh candles, new exit plans) every 4 h
 KEY = "coach:study"
 LOG = "coach:log"       # closed trades with their setup (newest last, capped)
 LOG_MAX = 400
@@ -94,6 +100,33 @@ SETUPS = [
     ("down_drop", "Falling knife (drop in a downtrend)", ("down", "drop")),
 ]
 SETUP_LABEL = {sid: label for sid, label, _ in SETUPS}
+
+# Keep learning: besides the three named styles, every study round also tries a fresh batch of exit plans from
+# this grid (target × stop × time limit) and re-tests the best ones so far on the newest candles. Results pile up
+# in EXPLORED, so the coach keeps widening what it has tried, round after round, without ever loosening the
+# test: a plan still has to pay after fees on the older months and again on the unseen newest third.
+GRID_TAKE = (1.5, 2, 3, 5, 8, 10, 15, 25)
+GRID_STOP = (3, 5, 8, 10, 15, 20, 30, 40)
+GRID_HOLD = (24, 72, 168, 336, 720)
+ROUND_PLANS = 40        # new exit plans tried per round
+RETEST = 8              # best plans so far re-tested on fresh candles each round
+GOAL_WIN = 90.0
+EXPLORED = "coach:explored"
+PROGRESS = "coach:progress"
+
+
+def _gid(take, stop, hold) -> str:
+    return f"g{take:g}-{stop:g}-{hold}"
+
+
+GRID = {_gid(tk, sp, h): {"label": f"+{tk:g}% / -{sp:g}% / {h // 24 if h >= 48 else h}{'d' if h >= 48 else 'h'}",
+                          "take_pct": float(tk), "stop_pct": float(sp), "max_hold_h": h,
+                          "blurb": f"+{tk:g}% target, {sp:g}% stop"}
+        for tk in GRID_TAKE for sp in GRID_STOP for h in GRID_HOLD}
+
+
+def plan(pid: str | None) -> dict:
+    return STYLES.get(pid or "") or GRID.get(pid or "") or STYLES["swing"]
 
 _lock = threading.Lock()
 _thread: threading.Thread | None = None
@@ -195,9 +228,11 @@ def break_even_win_rate(fee: float, stop_pct: float = STOP_PCT, take_pct: float 
     return round(-loss / (win - loss) * 100, 1)
 
 
-def study_frames(frames: dict[str, pd.DataFrame], fee: float) -> dict:
-    """The walk-forward study on {symbol: hourly candles}, every setup × every style. No engine, no network."""
-    per = {(sid, st): {"learn": [], "check": [], "coins": {}} for sid, _, _ in SETUPS for st in STYLES}
+def study_frames(frames: dict[str, pd.DataFrame], fee: float, extra: list[str] | None = None) -> dict:
+    """The walk-forward study on {symbol: hourly candles}: every setup × every named style, plus the grid exit
+    plans in extra (reported separately under "grid"). No engine, no network."""
+    plans = {**STYLES, **{g: GRID[g] for g in (extra or []) if g in GRID}}
+    per = {(sid, st): {"learn": [], "check": [], "coins": {}} for sid, _, _ in SETUPS for st in plans}
     spans = []
     for sym, df in frames.items():
         if len(df) < 400:
@@ -210,7 +245,7 @@ def study_frames(frames: dict[str, pd.DataFrame], fee: float) -> dict:
             mask = ready.copy()
             for t in need:
                 mask &= f[t].to_numpy(bool)
-            for st, sc in STYLES.items():
+            for st, sc in plans.items():
                 trades = simulate(df, mask, fee, sc["stop_pct"], sc["take_pct"], sc["max_hold_h"])
                 cell = per[(sid, st)]
                 cell["learn"] += [p for i, p in trades if i < cut]
@@ -235,13 +270,16 @@ def study_frames(frames: dict[str, pd.DataFrame], fee: float) -> dict:
             why = "Lost money after fees."
         rows.append({"id": f"{sid}:{st}", "setup": sid, "style": st, "label": label, "tags": list(need),
                      "learn": learn, "check": check, "all": both, "passes": passes, "why": why,
-                     "coins": cell["coins"]})
+                     "coins": cell["coins"] if st in STYLES else {}})
+    grid = [r for r in rows if r["style"] not in STYLES]
+    rows = [r for r in rows if r["style"] in STYLES]
     styles = {st: {**sc, "break_even_win_rate": break_even_win_rate(fee, sc["stop_pct"], sc["take_pct"])}
               for st, sc in STYLES.items()}
     sized = [r for r in rows if r["all"]["n"] >= MIN_LEARN + MIN_CHECK]
     top = max(sized, key=lambda r: r["all"]["win_rate"] or 0, default=None)
     return {
-        "setups": rows, "learned": [r["id"] for r in rows if r["passes"]], "styles": styles,
+        "setups": rows, "learned": [r["id"] for r in rows + grid if r["passes"]], "styles": styles,
+        "grid": grid, "grid_learned": [r for r in grid if r["passes"]],
         "fee_pct": round(fee * 100, 3), "break_even_win_rate": styles["swing"]["break_even_win_rate"],
         "best_win_rate": None if top is None else {"id": top["id"], "label": top["label"], "style": top["style"],
                                                     "win_rate": top["all"]["win_rate"], "avg_pct": top["all"]["avg_pct"],
@@ -249,6 +287,55 @@ def study_frames(frames: dict[str, pd.DataFrame], fee: float) -> dict:
         "rules": {"min_learn": MIN_LEARN, "min_check": MIN_CHECK},
         "from": min((a for a, _, _ in spans), default=None), "split": max((b for _, b, _ in spans), default=None),
         "to": max((c for _, _, c in spans), default=None), "coins": list(frames),
+    }
+
+
+def next_plans(explored: dict) -> list[str]:
+    """This round's grid plans: the best so far (re-tested on fresh candles) plus ones never tried, oldest first."""
+    best = [pid for pid, _ in sorted(explored.items(), key=lambda kv: _plan_score(kv[1]), reverse=True)[:RETEST]]
+    fresh = [g for g in GRID if g not in explored]
+    if len(fresh) < ROUND_PLANS:   # everything tried: re-test the ones checked longest ago
+        fresh += sorted((g for g in explored if g not in best), key=lambda g: explored[g].get("ts", 0))
+    return best + [g for g in fresh if g not in best][:ROUND_PLANS]
+
+
+def _plan_score(e: dict) -> tuple:
+    cells = e.get("cells", [])
+    paying = max((c["win"] for c in cells if c["passes"]), default=0)
+    return (paying, max((c["win"] for c in cells), default=0))
+
+
+def _compact(r: dict) -> dict:
+    return {"setup": r["setup"], "n": r["all"]["n"], "win": r["all"]["win_rate"] or 0, "avg": r["all"]["avg_pct"],
+            "check_win": r["check"]["win_rate"], "check_avg": r["check"]["avg_pct"], "passes": r["passes"]}
+
+
+def merge_round(explored: dict, res: dict, now: float | None = None) -> dict:
+    """Fold one round's rows (named styles and grid plans) into what the coach has explored so far."""
+    now = now or time.time()
+    out = dict(explored)
+    for pid in {r["style"] for r in res["setups"] + res.get("grid", [])}:
+        cells = [_compact(r) for r in res["setups"] + res.get("grid", [])
+                 if r["style"] == pid and r["setup"] != "any" and r["all"]["n"] >= MIN_LEARN + MIN_CHECK]
+        out[pid] = {"ts": now, "cells": cells, "rounds": (explored.get(pid) or {}).get("rounds", 0) + 1}
+    return out
+
+
+def leaderboard(explored: dict, fee: float) -> dict:
+    """Where the coach stands on the 90% goal, over every setup × exit plan it has tried."""
+    cells = [{**c, "plan": pid} for pid, e in explored.items() for c in e.get("cells", [])]
+    named = lambda c: {**c, "label": SETUP_LABEL.get(c["setup"], c["setup"]), "plan_label": plan(c["plan"])["label"],
+                       "break_even": break_even_win_rate(fee, plan(c["plan"])["stop_pct"], plan(c["plan"])["take_pct"])}
+    by_win = sorted(cells, key=lambda c: c["win"], reverse=True)
+    paying = [c for c in by_win if c["passes"]]
+    return {
+        "goal": GOAL_WIN, "plans_tried": len(explored), "plans_total": len(GRID) + len(STYLES),
+        "setups": len(SETUPS) - 1, "combos_tried": len(cells),
+        "best_paying": named(paying[0]) if paying else None,
+        "best_any": named(by_win[0]) if by_win else None,
+        "top_paying": [named(c) for c in paying[:5]],
+        "top_any": [named(c) for c in by_win[:3]],
+        "reached": bool(paying and paying[0]["win"] >= GOAL_WIN),
     }
 
 
@@ -262,8 +349,23 @@ def compute(engine, bars: int = BARS) -> dict:
             fee = engine.cfg.fee_rate(s.market)
         except Exception as ex:
             errors[s.symbol] = str(ex)[:160]
-    res = study_frames(frames, fee if fee is not None else 0.012)
-    return {**res, "errors": errors, "ts": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+    fee = fee if fee is not None else 0.012
+    explored = engine.store.get(EXPLORED) or {}
+    res = study_frames(frames, fee, next_plans(explored))
+    if frames:
+        explored = merge_round(explored, res)
+        engine.store.set(EXPLORED, explored)
+    board = leaderboard(explored, fee)
+    real = [t for t in (engine.store.get(LOG) or [])]
+    rnd = len(engine.store.get(PROGRESS) or []) + 1
+    point = {"ts": time.time(), "round": rnd, "best_paying": (board["best_paying"] or {}).get("win"),
+             "best_any": (board["best_any"] or {}).get("win"), "plans": board["plans_tried"],
+             "real_n": len(real), "real_win": _record(real)["win_rate"]}
+    if frames:
+        engine.store.set(PROGRESS, ((engine.store.get(PROGRESS) or []) + [point])[-120:])
+    res.pop("grid", None)
+    return {**res, "board": board, "round": rnd, "errors": errors,
+            "ts": datetime.now(timezone.utc).isoformat(timespec="seconds")}
 
 
 def _run(engine) -> None:
@@ -288,6 +390,12 @@ def running() -> bool:
     return bool(_thread and _thread.is_alive())
 
 
+def keep_learning(engine) -> None:
+    """Called every engine tick: start a new study round once the last one is TTL old (new candles, new plans)."""
+    if any(is_crypto(s.market) for s in engine.cfg.symbols):
+        study(engine)
+
+
 def study(engine, refresh: bool = True) -> dict | None:
     res = engine.store.get(KEY)
     if refresh and (not res or time.time() - res.get("epoch", 0) > TTL):
@@ -303,7 +411,7 @@ def who_from(reason: str, manual: bool) -> str:
 
 
 def _style_of(reason: str) -> str | None:
-    for st, sc in STYLES.items():
+    for st, sc in {**STYLES, **GRID}.items():
         if f"[{sc['label']}]" in (reason or ""):
             return st
     return None
@@ -420,7 +528,7 @@ def _auto_one(engine, s, ac: dict, qt) -> None:
     key = s.key
     pos = engine.store.position(key)
     mine = _holding_by_coach(engine, key)
-    hold_h = STYLES.get((mine or {}).get("style") or "swing", STYLES["swing"])["max_hold_h"]
+    hold_h = plan((mine or {}).get("style"))["max_hold_h"]
     if pos and mine and time.time() - mine["opened"] >= hold_h * 3600 and engine.ex.mode == "paper":
         qt.sell(engine, key, 100, reason=f"{qt.QUICK} {COACH_TAG}: held {hold_h // 24} days, time exit")
         engine.store.set(f"coach:last:{key}", {"ts": time.time(), "did": "sold", "why": f"{hold_h // 24}-day time limit"})
@@ -440,13 +548,13 @@ def _auto_one(engine, s, ac: dict, qt) -> None:
         return note("holding" if mine else "waiting",
                     "holding its trade" if mine else "you or the strategy already hold this coin")
     st = study(engine)
-    if not st or not st.get("setups"):
+    if not st or "learned" not in st:
         return note("waiting", "still studying the chart history")
     if not seen.get("ready"):
         return note("waiting", seen.get("error") or "not enough candles yet")
-    rows = {r["id"]: r for r in st["setups"]}
-    ok = sorted((rows[f"{sid}:{sty}"] for sid in seen["setups"] for sty in STYLES
-                 if f"{sid}:{sty}" in st.get("learned", []) and not vetoed(engine, sid) and f"{sid}:{sty}" in rows),
+    rows = {r["id"]: r for r in st["setups"] + st.get("grid_learned", [])}
+    ok = sorted((r for r in rows.values() if r["setup"] in seen["setups"] and r["id"] in st.get("learned", [])
+                 and not vetoed(engine, r["setup"])),
                 key=lambda r: r["check"]["avg_pct"], reverse=True)
     if not ok:
         shown = ", ".join(SETUP_LABEL[x] for x in seen["setups"]) or "no setup"
@@ -455,7 +563,7 @@ def _auto_one(engine, s, ac: dict, qt) -> None:
     cash = engine.ex.cash_krw(s.market) / fx
     usd = round(cash * ac.get("preset", 25) / 100, 2)
     best = ok[0]
-    sid, sc = best["setup"], STYLES[best["style"]]
+    sid, sc = best["setup"], plan(best["style"])
     r = qt.buy(engine, key, usd, "market", None, sc["stop_pct"], sc["take_pct"],
                reason=f"{qt.QUICK} {COACH_TAG}: {SETUP_LABEL[sid]} [{sc['label']}]")
     note("bought", f"{SETUP_LABEL[sid]}, {sc['label']}: {r['message']}")
@@ -468,8 +576,8 @@ def view(engine, key: str | None = None) -> dict:
     st = study(engine) or {}
     rows = {r["id"]: r for r in st.get("setups", [])}
     out = {"study": st or None, "running": running(), "records": records(engine),
-           "rules": {"presets": list(PRESETS), "min_learn": MIN_LEARN, "min_check": MIN_CHECK, "veto_n": VETO_N},
-           "styles": STYLES,
+           "rules": {"ttl_h": TTL / 3600, "goal": GOAL_WIN, "presets": list(PRESETS), "min_learn": MIN_LEARN, "min_check": MIN_CHECK, "veto_n": VETO_N},
+           "styles": STYLES, "progress": engine.store.get(PROGRESS) or [],
            "tags": TAGS, "mode": engine.ex.mode}
     s = engine.cfg.symbol(key) if key else None
     if s is not None and is_crypto(s.market):
@@ -477,18 +585,20 @@ def view(engine, key: str | None = None) -> dict:
         matches = []
         for sid in seen.get("setups", []):
             cells = [rows[f"{sid}:{sty}"] for sty in STYLES if f"{sid}:{sty}" in rows]
+            cells += [r for r in st.get("grid_learned", []) if r["setup"] == sid]
             cells.sort(key=lambda r: (r["passes"], r["check"]["avg_pct"] if r["check"]["n"] else -99), reverse=True)
             for c in cells[:1] or [{}]:
                 matches.append({"id": sid, "label": SETUP_LABEL[sid], "style": c.get("style"),
+                                "style_label": plan(c.get("style"))["label"] if c else None,
                                 "passes": bool(c.get("passes")), "vetoed": vetoed(engine, sid),
                                 "all": c.get("all"), "check": c.get("check"),
                                 "styles": {r["style"]: {"win_rate": r["all"]["win_rate"], "avg_pct": r["all"]["avg_pct"],
-                                                        "n": r["all"]["n"], "passes": r["passes"]} for r in cells}})
+                                                        "n": r["all"]["n"], "passes": r["passes"]} for r in cells if r["style"] in STYLES}})
         good = [m for m in matches if m["passes"] and not m["vetoed"]]
         if not st:
             verdict, tone = "Studying the chart history. Back in a minute.", "wait"
         elif good:
-            verdict, tone = (f"{good[0]['label']}, traded as a {STYLES[good[0]['style']]['label']}: this has paid "
+            verdict, tone = (f"{good[0]['label']}, traded as a {plan(good[0]['style'])['label']}: this has paid "
                              "after fees, before and after the split.", "go")
         elif matches:
             verdict, tone = "Nothing here has paid after fees. The coach would wait.", "no"
