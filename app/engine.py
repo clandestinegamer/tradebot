@@ -57,6 +57,8 @@ class Engine:
         from .signals import MarketSignals
         self.base_cfg = cfg
         self.store, self.data, self.ex, self.ai = store, data, executor, ai
+        from .orders import OrderLedger
+        self.orders = OrderLedger(self)
         self.notifier, self.fxr = notifier, fx
         self.lock = threading.RLock()
         self.last_prices: dict[str, float] = {}
@@ -85,12 +87,14 @@ class Engine:
     def apply_settings(self, overrides: dict) -> None:
         """Validate and apply settings changed from the dashboard (raises ValueError if invalid)."""
         new = apply_overrides(self.base_cfg, overrides)
-        # only watchlist positions count: long-term, DCA and grid positions (core:/dca:/grid: keys) aren't on it
-        held = {p.key for p in self.store.positions()} & {s.key for s in self.cfg.symbols}
-        missing = held - {s.key for s in new.symbols}
-        if missing:
-            raise ValueError(f"can't remove {', '.join(sorted(missing))} while a position is open — disable it instead")
         with self.lock:
+            watchlist = {s.key for s in self.cfg.symbols}
+            held = {p.key for p in self.store.positions()} & watchlist
+            pending = {key for key in watchlist if self.pending_order(key) or self.pending_sell(key)}
+            pending.update(f"{o['market']}:{o['symbol']}" for o in self.orders.pending())
+            missing = (held | (pending & watchlist)) - {s.key for s in new.symbols}
+            if missing:
+                raise ValueError(f"can't remove {', '.join(sorted(missing))} while a position or order is open")
             self.store.set("overrides", overrides)
             self._configure(new)
         self.store.event("settings changed from the dashboard")
@@ -166,6 +170,35 @@ class Engine:
         buys = sum(1 for t in self.store.trades_since(day_start_utc()) if t["side"] == "BUY")
         return buys, (equity / opening - 1) * 100 if opening else 0.0
 
+    def account_entry_block(self) -> str | None:
+        if self.paused or self.store.get("killed", False):
+            return "bot paused"
+        buys, pnl = self.day_stats(self.equity_krw())
+        # Position counts apply to swing entries only. Account loss and trade limits apply to every buy.
+        return self.risk.check_account(0, buys, pnl)
+
+    def add_entry_basis(self, key, fill, fx: float, position: Position | None = None) -> None:
+        cost, fees = self.entry_basis(position, fx) if position else (0.0, 0.0)
+        self.store.set(f"basis:{key}", [cost + fill.qty * fill.price * fx, fees + fill.fee_krw])
+
+    def entry_basis(self, pos: Position, fx: float) -> tuple[float, float]:
+        basis = self.store.get(f"basis:{pos.key}")
+        if basis is not None:
+            return tuple(basis)
+        buys = self.store.position_buys(pos.key, pos.opened_at, self.ex.mode)
+        qty = sum(t["qty"] for t in buys)
+        if not qty:
+            return pos.qty * pos.avg_price * fx, 0.0
+        cost = sum(t["value_krw"] for t in buys)
+        fees = sum(t["fee_krw"] or 0 for t in buys)
+        return cost * pos.qty / qty, fees * pos.qty / qty
+
+    def allocate_entry_basis(self, pos: Position, qty: float, fx: float) -> tuple[float, float]:
+        cost, fees = self.entry_basis(pos, fx)
+        share = min(1.0, qty / pos.qty)
+        self.store.set(f"basis:{pos.key}", [cost * (1 - share), fees * (1 - share)])
+        return cost * share, fees * share
+
     def history(self, s: SymbolCfg, bars: int):
         """Long history for re-tests (closed candles only)."""
         if self.data.demo:
@@ -230,6 +263,7 @@ class Engine:
     def tick(self) -> None:
         ok = True
         with self.lock:
+            self.orders.recover()
             for s in self.cfg.symbols:
                 if self.paused_reason(s):
                     continue
@@ -269,7 +303,7 @@ class Engine:
 
     def _process(self, s: SymbolCfg) -> None:
         pos = self.store.position(s.key)
-        if not s.enabled and pos is None:
+        if not s.enabled and pos is None and not self.pending_order(s.key) and not self.pending_sell(s.key):
             return
         if not self.data.is_open(s):
             return
@@ -295,11 +329,11 @@ class Engine:
                 self._check_maker_sell(s, pos, price, fx)
                 return
             self._scale(s, self.store.position(s.key), price, fx)
-        elif self.pending_sell(s.key):     # position gone (closed by hand?): drop the leftover order
-            self.store.set(f"maker_sell:{s.key}", None)
+        elif self.pending_sell(s.key):
+            raise RuntimeError(f"{s.symbol}: pending maker sell has no local position; reconcile before trading")
 
         # resting limit buy from an earlier signal: filled, still waiting, or expired
-        if not pos and self._check_maker(s, price, fx):
+        if not pos and self._check_maker(s, price, fx, cancel=self.paused):
             return
         pos = pos or self.store.position(s.key)
 
@@ -343,7 +377,7 @@ class Engine:
             s = self.cfg.symbol(key)
             if s and not pos and self.pending_order(key):
                 self.last_prices[key] = price
-                self._check_maker(s, price, self.data.fx(s))
+                self._check_maker(s, price, self.data.fx(s), cancel=self.paused)
                 return
             if not pos or not s:
                 return
@@ -370,6 +404,8 @@ class Engine:
 
         if self.paused or self.store.get("killed", False):
             return skip("skipped: bot paused")
+        if self.ex.mode == "live" and (self.orders.pending() or self._unknown_makers()):
+            return skip("skipped: unresolved exchange order")
         block = self.data.entry_block(s)
         if block:
             return skip(f"skipped: {block}")
@@ -441,15 +477,45 @@ class Engine:
 
         if self._maker_on(s):
             return self._place_maker(s, sig, price, fx, bar_id, plan, review)
-        fill = self.ex.buy(s, plan.qty, price, fx)
+        fill = self.orders.submit(s, "buy", plan.qty, price, fx, kind="entry", bar_id=bar_id,
+                                  reason=sig.reason, atr=sig.atr, snapshot=sig.snapshot,
+                                  stop_dist=price - plan.stop,
+                                  target_dist=plan.target - price if plan.target > 0 else 0.0,
+                                  ai_decision=review.decision, ai_reason=review.reason)
         if not fill.ok:
             skip(f"order failed: {fill.message}")
             self.store.event(f"{s.symbol}: buy failed — {fill.message}", "error")
             self.notify(f"⚠️ {s.symbol} buy failed: {fill.message}", key=f"buyfail:{s.key}")
             return
-        self._record_buy(s, fill, price, fx, bar_id, sig.reason, sig.atr, sig.snapshot,
-                         price - plan.stop, plan.target - price if plan.target > 0 else 0.0,
-                         review.decision, review.reason)
+
+    def apply_order_fill(self, intent: dict, fill) -> None:
+        key = intent["key"]
+        s = self.cfg.symbol(key) or self.longterm.symcfg_for(key)
+        if s is None:
+            raise ValueError(f"missing configuration for order position {key}")
+        price, fx, reason = (intent[k] for k in ("price", "fx", "reason"))
+        kind = intent["kind"]
+        if kind == "entry":
+            self._record_buy(s, fill, price, fx, intent["bar_id"], reason, intent["atr"], intent["snapshot"],
+                             intent["stop_dist"], intent["target_dist"], intent["ai_decision"], intent["ai_reason"])
+        elif kind == "long_buy":
+            self.longterm.record_buy(key, s, fill, price, fx, reason)
+        else:
+            pos = self.store.position(key)
+            if pos is None:
+                raise ValueError(f"missing position for recovered order {key}")
+            if kind == "exit":
+                self._record_sell(s, pos, fill, price, fx, reason)
+                if intent.get("partial") and self.store.position(key):
+                    extra = self.store.get(f"pos_extra:{key}")
+                    if extra:
+                        self.store.set(f"pos_extra:{key}", dict(extra, partial=True))
+            elif kind == "long_sell":
+                self.longterm.record_sell(key, s, pos, fill, price, fx, reason)
+            elif kind == "add":
+                self._record_add(s, pos, fill, price, fx, reason, intent["extra"])
+            else:
+                raise ValueError(f"unknown order purpose {kind}")
 
     def _record_buy(self, s: SymbolCfg, fill, price: float, fx: float, bar_id: str, reason: str, atr: float,
                     snapshot: dict, stop_dist: float, target_dist: float, ai_decision: str, ai_reason: str,
@@ -457,6 +523,7 @@ class Engine:
         stop = fill.price - stop_dist  # re-anchor to the actual fill price
         target = fill.price + target_dist if target_dist > 0 else 0.0
         opened = now_iso()
+        self.add_entry_basis(s.key, fill, fx)
         self.store.save_position(Position(
             key=s.key, symbol=s.symbol, market=s.market, qty=fill.qty, avg_price=fill.price,
             stop=stop, target=target, opened_at=opened, entry_bar=bar_id, entry_reason=reason,
@@ -491,34 +558,69 @@ class Engine:
     def pending_order(self, key: str) -> dict | None:
         return self.store.get(f"maker:{key}")
 
+    def _unknown_makers(self) -> bool:
+        return any(order and not order.get("order_id") for s in self.cfg.symbols
+                   for order in (self.pending_order(s.key), self.pending_sell(s.key)))
+
+    def _submit_maker(self, s: SymbolCfg, side: str, order: dict, fx: float) -> None:
+        from uuid import uuid4
+
+        prefix = "maker" if side == "buy" else "maker_sell"
+        key = f"{prefix}:{s.key}"
+        place = getattr(self.ex, f"place_maker_{side}")
+        if self.ex.mode == "live":
+            if any((o["market"], o["symbol"]) == (s.market, s.symbol) for o in self.orders.pending()):
+                raise RuntimeError("an earlier market order for this pair needs recovery")
+            order.update(client_id=str(uuid4()), created_at=now_iso(), order_id=None)
+            self.store.set(key, order)
+            order["order_id"] = place(s, order["qty"], order["limit"], fx, client_id=order["client_id"])
+        else:
+            order["order_id"] = place(s, order["qty"], order["limit"], fx)
+        self.store.set(key, order)
+
+    def _identify_maker(self, s: SymbolCfg, key: str, order: dict) -> None:
+        if not order.get("order_id"):
+            order["order_id"] = self.ex.find_maker_order(s.symbol, order)
+            if not order["order_id"]:
+                raise RuntimeError(f"maker order outcome unknown ({order['client_id']})")
+            self.store.set(key, order)
+
     def _place_maker(self, s: SymbolCfg, sig, price: float, fx: float, bar_id: str, plan, review) -> None:
         ex = self.cfg.execution
         limit = price * (1 - ex.maker_offset_pct / 100)
-        try:
-            order_id = self.ex.place_maker_buy(s, plan.qty, limit, fx)
-        except Exception as e:
-            self.store.add_signal(s.key, "BUY", sig.reason, f"order failed: {e}", sig.snapshot)
-            self.store.event(f"{s.symbol}: limit buy failed — {e}", "error")
-            self.notify(f"⚠️ {s.symbol} limit buy failed: {e}", key=f"buyfail:{s.key}")
-            return
         now = time.time()
-        self.store.set(f"maker:{s.key}", {
-            "order_id": order_id, "qty": plan.qty, "limit": limit, "price": price, "placed": now,
+        order = {
+            "qty": plan.qty, "limit": limit, "price": price, "placed": now,
             "expires": now + ex.maker_wait_minutes * 60, "bar_id": bar_id, "reason": sig.reason, "atr": sig.atr,
-            "snapshot": sig.snapshot, "stop_dist": price - plan.stop,  # same distance below the fill as planned
-            "target_dist": (plan.target - price) if plan.target > 0 else 0.0,
-            "ai_decision": review.decision, "ai_reason": review.reason})
+            "snapshot": sig.snapshot, "stop_dist": price - plan.stop,
+            "target_dist": plan.target - price if plan.target > 0 else 0.0,
+            "ai_decision": review.decision, "ai_reason": review.reason,
+        }
+        try:
+            self._submit_maker(s, "buy", order, fx)
+        except Exception as e:
+            self.store.add_signal(s.key, "BUY", sig.reason, f"order submission error: {e}", sig.snapshot)
+            self.notify(f"⚠️ {s.symbol} limit buy submission error: {e}", key=f"buyfail:{s.key}")
+            return
         self.store.add_signal(s.key, "BUY", sig.reason,
                               f"limit order placed at {_fmt(limit)} (waits {ex.maker_wait_minutes} min)", sig.snapshot)
         self.store.event(f"{s.symbol}: limit buy {plan.qty:g} @ {_fmt(limit)} placed — "
                          f"waiting up to {ex.maker_wait_minutes} min for a maker fill")
 
-    def _check_maker(self, s: SymbolCfg, price: float, fx: float) -> bool:
+    def _check_maker(self, s: SymbolCfg, price: float, fx: float, cancel: bool = False) -> bool:
+        with self.store.atomic():
+            return self._settle_maker_buy(s, price, fx, cancel)
+
+    def _settle_maker_buy(self, s: SymbolCfg, price: float, fx: float, cancel: bool) -> bool:
         """Fill, keep or cancel a resting limit buy. Returns True while an order is still resting."""
         o = self.pending_order(s.key)
         if not o:
             return False
-        state, fill = self.ex.poll_maker_buy(s, o, price, fx)
+        self._identify_maker(s, f"maker:{s.key}", o)
+        if cancel:
+            state, fill = "dead", self.ex.cancel_maker_buy(s, o, fx)
+        else:
+            state, fill = self.ex.poll_maker_buy(s, o, price, fx)
         if state == "open" and time.time() >= o["expires"]:
             fill = self.ex.cancel_maker_buy(s, o, fx)
             state = "expired"
@@ -553,15 +655,15 @@ class Engine:
     def _place_maker_sell(self, s: SymbolCfg, pos: Position, price: float, fx: float, reason: str) -> None:
         ex = self.cfg.execution
         limit = price * (1 + ex.maker_offset_pct / 100)
-        try:
-            order_id = self.ex.place_maker_sell(s, pos.qty, limit, fx)
-        except Exception as e:   # e.g. post-only rejected because the price jumped through it: just sell now
-            self.store.event(f"{s.symbol}: limit sell not placed ({e}) — selling at market")
-            return self._sell(s, pos, price, fx, reason)
         now = time.time()
-        self.store.set(f"maker_sell:{s.key}", {"order_id": order_id, "qty": pos.qty, "limit": limit, "price": price,
-                                               "placed": now, "expires": now + ex.maker_wait_minutes * 60,
-                                               "reason": reason})
+        try:
+            self._submit_maker(s, "sell", {"qty": pos.qty, "limit": limit, "price": price, "placed": now,
+                                          "expires": now + ex.maker_wait_minutes * 60, "reason": reason}, fx)
+        except Exception as e:
+            self.store.event(f"{s.symbol}: limit sell submission error: {e}", "error")
+            if not self.pending_sell(s.key):
+                self._sell(s, pos, price, fx, reason)
+            return
         self.store.event(f"{s.symbol}: limit sell {pos.qty:g} @ {_fmt(limit)} placed ({reason}) — "
                          f"waiting up to {ex.maker_wait_minutes} min for a maker fill, then market")
 
@@ -570,26 +672,27 @@ class Engine:
         o = self.pending_sell(s.key)
         if not o:
             return
-        state, fill = self.ex.poll_maker_sell(s, o, price, fx)
-        if state == "filled" and fill and fill.ok:
-            self.store.set(f"maker_sell:{s.key}", None)
-            self._record_sell(s, pos, fill, o["price"], fx, o["reason"] + " [limit sell, maker fee]")
-        elif state == "dead" or time.time() >= o["expires"]:
+        with self.store.atomic():
+            self._identify_maker(s, f"maker_sell:{s.key}", o)
+            state, fill = self.ex.poll_maker_sell(s, o, price, fx)
+            if state == "filled" and fill and fill.ok:
+                self.store.set(f"maker_sell:{s.key}", None)
+                self._record_sell(s, pos, fill, o["price"], fx, o["reason"] + " [limit sell, maker fee]")
+                return
+        if state == "dead" or time.time() >= o["expires"]:
             mins = self.cfg.execution.maker_wait_minutes
             self._sell(s, pos, price, fx, o["reason"] + f" [limit sell not filled in {mins} min, sold at market]")
 
     def _cancel_maker_sell(self, s: SymbolCfg, pos: Position, fx: float) -> Position | None:
         """Cancel the resting limit sell; record any part of it that filled. Returns what's still held."""
-        o = self.pending_sell(s.key)
-        self.store.set(f"maker_sell:{s.key}", None)
-        try:
+        with self.store.atomic():
+            o = self.pending_sell(s.key)
+            self._identify_maker(s, f"maker_sell:{s.key}", o)
             fill = self.ex.cancel_maker_sell(s, o, fx)
-        except Exception as e:
-            self.store.event(f"{s.symbol}: couldn't cancel limit sell — {e}", "error")
-            fill = None
-        if fill and fill.ok:
-            self._record_sell(s, pos, fill, o["price"], fx, o["reason"] + " [limit sell, part filled]")
-        return self.store.position(s.key)
+            if fill and fill.ok:
+                self._record_sell(s, pos, fill, o["price"], fx, o["reason"] + " [limit sell, part filled]")
+            self.store.set(f"maker_sell:{s.key}", None)
+            return self.store.position(s.key)
 
     def _alloc_mult(self, s: SymbolCfg) -> tuple[float, str]:
         """Risk multiplier from the symbol's latest monthly re-test."""
@@ -620,9 +723,9 @@ class Engine:
         if r.partial_r > 0 and not ex["partial"] and price >= ex["entry0"] + r.partial_r * one_r:
             q = round_qty(pos.qty * r.partial_pct / 100, s.market)
             if 0 < q < pos.qty and q * price * fx >= r.min_order_krw:
-                ex["partial"] = True
-                self.store.set(key, ex)
-                self._sell(s, pos, price, fx, f"partial profit: +{r.partial_r:g}R reached, selling {r.partial_pct:g}%", qty=q)
+                self._sell(s, pos, price, fx, f"partial profit: +{r.partial_r:g}R reached, selling {r.partial_pct:g}%",
+                           qty=q, partial=True)
+                ex = self.store.get(key) or ex
                 pos = self.store.position(s.key)
                 if pos is None:
                     return
@@ -634,24 +737,27 @@ class Engine:
             _, cash = self.capped(equity, self.ex.cash_krw(s.market))
             cost = q * price * fx
             if q > 0 and cost >= r.min_order_krw and cost <= cash * 0.995 and q * (price - pos.stop) * fx <= room:
-                fill = self.ex.buy(s, q, price, fx)
-                if fill.ok:
-                    pos.avg_price = (pos.qty * pos.avg_price + fill.qty * fill.price) / (pos.qty + fill.qty)
-                    pos.qty += fill.qty
-                    self.store.save_position(pos)
-                    ex["adds"] = 1
-                    self.store.set(key, ex)
-                    reason = f"adding to a winner: +{r.pyramid_r:g}R with the stop at break-even"
-                    self.store.add_trade(
-                        key=s.key, symbol=s.symbol, market=s.market, side="BUY", qty=fill.qty, price=fill.price,
-                        value_krw=fill.qty * fill.price * fx, fee_krw=fill.fee_krw, pnl_krw=None, reason=reason,
-                        ai_decision=None, ai_reason=None, mode=self.ex.mode, order_id=fill.order_id,
-                        expected_price=price, slippage_pct=(fill.price / price - 1) * 100, fx_usdkrw=self._usdkrw(),
-                        opened_at=pos.opened_at)
-                    self.store.event(f"ADD {s.symbol} {fill.qty:g} @ {_fmt(fill.price)} ({reason})")
-                    if self.cfg.alerts.trades:
-                        self.notify(f"➕ ADD {s.symbol} {fill.qty:g} @ {_fmt(fill.price)} — {reason}")
+                reason = f"adding to a winner: +{r.pyramid_r:g}R with the stop at break-even"
+                self.orders.submit(s, "buy", q, price, fx, kind="add", reason=reason, extra=ex)
+                return
         self.store.set(key, ex)
+
+    def _record_add(self, s, pos, fill, price, fx, reason, ex) -> None:
+        self.add_entry_basis(s.key, fill, fx, pos)
+        pos.avg_price = (pos.qty * pos.avg_price + fill.qty * fill.price) / (pos.qty + fill.qty)
+        pos.qty += fill.qty
+        self.store.save_position(pos)
+        ex["adds"] = 1
+        self.store.set(f"pos_extra:{s.key}", ex)
+        self.store.add_trade(
+            key=s.key, symbol=s.symbol, market=s.market, side="BUY", qty=fill.qty, price=fill.price,
+            value_krw=fill.qty * fill.price * fx, fee_krw=fill.fee_krw, pnl_krw=None, reason=reason,
+            ai_decision=None, ai_reason=None, mode=self.ex.mode, order_id=fill.order_id,
+            expected_price=price, slippage_pct=(fill.price / price - 1) * 100, fx_usdkrw=self._usdkrw(),
+            opened_at=pos.opened_at)
+        self.store.event(f"ADD {s.symbol} {fill.qty:g} @ {_fmt(fill.price)} ({reason})")
+        if self.cfg.alerts.trades:
+            self.notify(f"➕ ADD {s.symbol} {fill.qty:g} @ {_fmt(fill.price)} — {reason}")
 
     def _rank_block(self, s: SymbolCfg) -> str | None:
         """Momentum ranking: only the strongest top_n symbols (by daily-close return) may be bought."""
@@ -692,32 +798,34 @@ class Engine:
             pos.stop, pos.highest = max(pos.stop, new_stop), high
             self.store.save_position(pos)
 
-    def _sell(self, s: SymbolCfg, pos: Position, price: float, fx: float, reason: str, qty: float | None = None) -> None:
-        if self.pending_sell(s.key):   # a stop (or anything else) beats a resting limit sell: pull it first
-            pos = self._cancel_maker_sell(s, pos, fx)
+    def _sell(self, s: SymbolCfg, pos: Position, price: float, fx: float, reason: str, qty: float | None = None, partial: bool = False) -> bool:
+        if self.pending_sell(s.key):
+            try:
+                pos = self._cancel_maker_sell(s, pos, fx)
+            except Exception as exc:
+                self.store.event(f"{s.symbol}: maker cancellation unresolved: {exc}", "error")
+                self.notify(f"⚠️ {s.symbol}: exit waiting on maker cancellation", key=f"maker-cancel:{s.key}")
+                return False
             if pos is None:
-                return
+                return True
             qty = None
-        fill = self.ex.sell(s, qty if qty else pos.qty, price, fx)
+        fill = self.orders.submit(s, "sell", qty if qty else pos.qty, price, fx, kind="exit", reason=reason, partial=partial)
         if not fill.ok:
             self.store.event(f"{s.symbol}: SELL failed — {fill.message}", "error")
             self.notify(f"🚨 {s.symbol} SELL FAILED: {fill.message}\nCheck the broker app now.", key=f"sellfail:{s.key}")
-            return
-        self._record_sell(s, pos, fill, price, fx, reason)
+            return False
+        return fill.ok and fill.terminal
 
     def _record_sell(self, s: SymbolCfg, pos: Position, fill, price: float, fx: float, reason: str) -> None:
-        buy = next((t for t in self.store.trades(500) if t["key"] == s.key and t["side"] == "BUY"), None)
-        buy_fx = fx if not is_usd(s.market) else ((buy or {}).get("fx_usdkrw") or fx)
-        cost_basis = fill.qty * pos.avg_price * buy_fx
-        pnl = fill.qty * fill.price * fx - cost_basis - fill.fee_krw
-        if buy and buy["qty"]:
-            pnl -= (buy["fee_krw"] or 0) * min(1.0, fill.qty / buy["qty"])  # include the buy-side fee
+        cost_basis, buy_fee = self.allocate_entry_basis(pos, fill.qty, fx)
+        pnl = fill.qty * fill.price * fx - cost_basis - fill.fee_krw - buy_fee
         remaining = pos.qty - fill.qty
-        if remaining * price * fx >= 1000:  # keep the rest (partial sell); drop crypto dust
+        if remaining > 1e-9:  # keep any meaningful quantity visible after a partial fill
             pos.qty = remaining
             self.store.save_position(pos)
         else:
             self.store.delete_position(s.key)
+            self.store.set(f"basis:{s.key}", None)
             self.store.set(f"pos_extra:{s.key}", None)
         self.store.add_trade(
             key=s.key, symbol=s.symbol, market=s.market, side="SELL", qty=fill.qty, price=fill.price,
@@ -812,14 +920,30 @@ class Engine:
         msgs = []
         with self.lock:
             self.store.set("paused", True)
+            self.store.set("killed", True)
+            self.orders.recover()
+            for s in self.cfg.symbols:
+                if self.pending_order(s.key):
+                    try:
+                        self._check_maker(s, 0, self.data.fx(s), cancel=True)
+                    except Exception as exc:
+                        msgs.append(f"{s.symbol}: buy cancellation unconfirmed ({exc})")
+            for order in self.orders.pending():
+                msgs.append(f"{order['symbol']}: unresolved {order['side']} order {order['id']}")
             for p in self.store.positions():
                 s = self.cfg.symbol(p.key)
                 if s is None and self.longterm.symcfg_for(p.key):
                     lt = self.longterm.symcfg_for(p.key)
                     if not self.data.is_open(lt):
                         msgs.append(f"{p.symbol} ({p.key.split(':')[0]}): market closed — sell manually")
-                    elif self.longterm._sell(p.key, lt, p.qty, "kill switch"):
-                        msgs.append(f"{p.symbol} ({p.key.split(':')[0]}): sold")
+                    else:
+                        try:
+                            self.longterm._sell(p.key, lt, p.qty, "kill switch")
+                            remaining = self.store.position(p.key)
+                            label = f"{p.symbol} ({p.key.split(':')[0]})"
+                            msgs.append(f"{label}: {remaining.qty:g} remains" if remaining else f"{label}: sold")
+                        except Exception as exc:
+                            msgs.append(f"{p.symbol}: sell error {exc}")
                     continue
                 if s is None:
                     msgs.append(f"{p.symbol}: not in watchlist, sell manually")
@@ -830,7 +954,8 @@ class Engine:
                 try:
                     price = self.data.price(s)
                     self._sell(s, p, price, self.data.fx(s), "kill switch")
-                    msgs.append(f"{p.symbol}: sold")
+                    remaining = self.store.position(p.key)
+                    msgs.append(f"{p.symbol}: {remaining.qty:g} remains" if remaining else f"{p.symbol}: sold")
                 except Exception as e:
                     msgs.append(f"{p.symbol}: sell error {e}")
         self.store.event("KILL SWITCH: " + "; ".join(msgs or ["no positions"]), "warn")

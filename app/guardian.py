@@ -8,15 +8,10 @@ Run it on a DIFFERENT machine (an old PC, a second cheap VPS, a Raspberry Pi):
 It needs in its own .env:
     GUARDIAN_TOKEN=...            same value as on the bot server
     TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID (or Kakao keys)   for alerts
-    Optional, to SELL on its own:  UPBIT_ACCESS_KEY / UPBIT_SECRET_KEY  — create a SEPARATE Upbit key
-        whitelisted to this machine's IP (Upbit keys are IP-locked), trading permission only, never withdrawals.
-    Optional: BINANCE_API_KEY / BINANCE_API_SECRET — a SEPARATE Binance key restricted to this machine's IP,
-        spot trading only, never withdrawals — so it can sell Binance positions.
-    Optional: KIS_* keys (same account) so it can watch and sell stock positions too.
+    Optional: KIS_* credentials for stock quotes.
 
 Every 30 s it copies the bot's open positions and stops. If the bot can't be reached for
---takeover-minutes (default 5), it starts watching prices itself: when a stop is hit it sells (if it has
-keys) or sends you an urgent "sell now" alert (if it doesn't). When the bot comes back, it tells you what it did.
+--takeover-minutes (default 5), it watches prices and alerts you to check positions manually.
 """
 from __future__ import annotations
 
@@ -41,7 +36,7 @@ class Guardian:
         self.state_path = Path(state_file)
         self.http = session or requests.Session()
         self.state = {"positions": [], "last_ok": None, "down_since": None, "taken_over": False,
-                      "sold": [], "warned": []}
+                      "sold": [], "warned": [], "stop_alerted": [], "mode": None}
         if self.state_path.exists():
             try:
                 self.state.update(json.loads(self.state_path.read_text()))
@@ -84,24 +79,6 @@ class Guardian:
             log.warning("price %s failed: %s", p["symbol"], e)
             return None
 
-    def sell(self, p: dict, price: float) -> str:
-        try:
-            if p["market"] == "upbit" and self.upbit and self.upbit.access_key:
-                o = self.upbit.sell_market(p["symbol"], p["qty"])
-                return f"sold (Upbit order {o.get('uuid', '?')})"
-            if p["market"] == "binance" and self.binance and self.binance.api_key:
-                f = self.binance.sell_market(p["symbol"], p["qty"])
-                return f"sold (Binance order {f.get('order_id', '?')})"
-            if p["market"] == "kis_kr" and self.kis:
-                self.kis.kr_order("sell", p["symbol"], int(p["qty"]), "market")
-                return "sell order sent to KIS"
-            if p["market"] == "kis_us" and self.kis:
-                self.kis.us_order("sell", p["symbol"], p.get("exchange", "NASD"), int(p["qty"]), round(price * 0.99, 2))
-                return "sell order sent to KIS (limit 1% below)"
-        except Exception as e:
-            return f"SELL FAILED: {e}"
-        return "no keys on the guardian"
-
     def step(self, now: float | None = None) -> None:
         now = now or time.time()
         snap = self.fetch()
@@ -119,6 +96,9 @@ class Guardian:
         if now - st["down_since"] < self.takeover_s:
             self._save()
             return
+        if st["mode"] == "paper":
+            self._save()
+            return
         if not st["taken_over"]:
             st["taken_over"] = True
             names = ", ".join(f"{p['symbol']} (stop {p['stop']:,.4g})" for p in st["positions"]) or "no positions"
@@ -134,10 +114,13 @@ class Guardian:
                     self.notify(f"⚠️ Guardian can't watch {p['symbol']} (no price access). Watch it yourself — stop {p['stop']:,.4g}.")
                 continue
             if px <= p["stop"]:
-                result = self.sell(p, px)
-                st["sold"].append(f"{p['key']}| {p['symbol']} at {px:,.4g}: {result}")
-                self.notify(f"🛑 STOP HIT on {p['symbol']} ({px:,.4g} ≤ {p['stop']:,.4g}) while the bot is down. "
-                            f"Guardian: {result}." + (" SELL IT MANUALLY NOW." if "no keys" in result or "FAILED" in result else ""))
+                if p["key"] in st["stop_alerted"]:
+                    continue
+                # Losing contact with the dashboard cannot establish exclusive control of the exchange.
+                st["stop_alerted"].append(p["key"])
+                self._save()
+                self.notify(f"🛑 STOP HIT on {p['symbol']} ({px:,.4g} ≤ {p['stop']:,.4g}) while the bot is unreachable. "
+                            "CHECK THE EXCHANGE AND SELL IT MANUALLY IF STILL OPEN.")
         self._save()
 
     def run(self, every: float = 30) -> None:
@@ -163,9 +146,7 @@ def main() -> None:
         pass
     import os
     from .alerts import Notifier
-    from .brokers.binance import BinanceClient
     from .brokers.kis import KISClient
-    from .brokers.upbit import UpbitClient
     from .config import load_secrets
     s = load_secrets()
     token = os.environ.get("GUARDIAN_TOKEN", "")
@@ -174,12 +155,10 @@ def main() -> None:
     n = Notifier(s)
     if not n.channels:
         raise SystemExit("set up Telegram or KakaoTalk alerts first — the guardian's job is to warn you")
-    upbit = UpbitClient(s.upbit_access, s.upbit_secret) if s.upbit_access else None
     kis = KISClient(s.kis_app_key, s.kis_app_secret, s.kis_account_no, s.kis_account_product, s.kis_env) \
         if s.kis_app_key else None
-    binance = BinanceClient(s.binance_key, s.binance_secret) if s.binance_key else None
-    n.send(f"🛡 Guardian started — watching {a.url}" + ("" if (upbit or kis or binance) else " (alert-only: no broker keys)"))
-    Guardian(a.url, token, n.send, upbit, kis, a.takeover_minutes, binance=binance).run()
+    n.send(f"🛡 Guardian started — watching {a.url} (alert-only)")
+    Guardian(a.url, token, n.send, kis=kis, takeover_minutes=a.takeover_minutes).run()
 
 
 if __name__ == "__main__":

@@ -195,8 +195,8 @@ class CoinbaseClient:
         return sum(float((a.get("available_balance") or {}).get("value") or 0)
                    for a in self._accounts() if a.get("currency") == currency)
 
-    def _order(self, symbol: str, side: str, config: dict) -> dict:
-        body = {"client_order_id": str(uuid.uuid4()), "product_id": symbol, "side": side,
+    def _order(self, symbol: str, side: str, config: dict, client_id: str = "") -> dict:
+        body = {"client_order_id": client_id or str(uuid.uuid4()), "product_id": symbol, "side": side,
                 "order_configuration": {"market_market_ioc": config}}
         o = self._req("POST", "/api/v3/brokerage/orders", body=body, signed=True)
         if not o.get("success"):
@@ -204,25 +204,25 @@ class CoinbaseClient:
             raise CoinbaseError(f"order rejected: {e.get('message') or e.get('error') or e.get('preview_failure_reason') or o}")
         return self.wait_fill(symbol, (o.get("success_response") or {}).get("order_id") or o.get("order_id"), side)
 
-    def buy_market_quote(self, symbol: str, quote_amount: float) -> dict:
+    def buy_market_quote(self, symbol: str, quote_amount: float, client_id: str = "") -> dict:
         """Market buy spending `quote_amount` USD (fees come out of it)."""
-        return self._order(symbol, "BUY", {"quote_size": f"{math.floor(quote_amount * 100) / 100:.2f}"})
+        return self._order(symbol, "BUY", {"quote_size": f"{math.floor(quote_amount * 100) / 100:.2f}"}, client_id)
 
-    def sell_market(self, symbol: str, qty: float) -> dict:
+    def sell_market(self, symbol: str, qty: float, client_id: str = "") -> dict:
         q = self.floor_qty(symbol, qty)
         if q <= 0:
             raise CoinbaseError(f"{symbol}: quantity {qty} is below the minimum step")
-        return self._order(symbol, "SELL", {"base_size": f"{q:.10f}".rstrip("0").rstrip(".")})
+        return self._order(symbol, "SELL", {"base_size": f"{q:.10f}".rstrip("0").rstrip(".")}, client_id)
 
-    def buy_limit_post_only(self, symbol: str, qty: float, limit: float) -> str:
+    def buy_limit_post_only(self, symbol: str, qty: float, limit: float, client_id: str = "") -> str:
         """Resting limit buy that is only ever a MAKER (rejected instead of filling at once). Returns the order id."""
-        return self._limit_post_only(symbol, "BUY", qty, limit)
+        return self._limit_post_only(symbol, "BUY", qty, limit, client_id)
 
-    def sell_limit_post_only(self, symbol: str, qty: float, limit: float) -> str:
+    def sell_limit_post_only(self, symbol: str, qty: float, limit: float, client_id: str = "") -> str:
         """Resting limit sell that is only ever a MAKER. Returns the order id."""
-        return self._limit_post_only(symbol, "SELL", qty, limit)
+        return self._limit_post_only(symbol, "SELL", qty, limit, client_id)
 
-    def _limit_post_only(self, symbol: str, side: str, qty: float, limit: float) -> str:
+    def _limit_post_only(self, symbol: str, side: str, qty: float, limit: float, client_id: str = "") -> str:
         q = self.floor_qty(symbol, qty)
         if q <= 0:
             raise CoinbaseError(f"{symbol}: quantity {qty} is below the minimum step")
@@ -230,7 +230,7 @@ class CoinbaseClient:
         # round AWAY from the market so a post-only order is never rejected for crossing the spread
         px = (math.floor(limit / tick + 1e-9) if side == "BUY" else math.ceil(limit / tick - 1e-9)) * tick
         dec = max(0, -int(math.floor(math.log10(tick)))) if tick < 1 else 0
-        body = {"client_order_id": str(uuid.uuid4()), "product_id": symbol, "side": side,
+        body = {"client_order_id": client_id or str(uuid.uuid4()), "product_id": symbol, "side": side,
                 "order_configuration": {"limit_limit_gtc": {
                     "base_size": f"{q:.10f}".rstrip("0").rstrip("."), "limit_price": f"{px:.{dec}f}",
                     "post_only": True}}}
@@ -239,6 +239,18 @@ class CoinbaseClient:
             e = o.get("error_response") or {}
             raise CoinbaseError(f"limit order rejected: {e.get('message') or e.get('error') or e.get('preview_failure_reason') or o}")
         return str((o.get("success_response") or {}).get("order_id") or o.get("order_id"))
+
+    def find_order(self, symbol: str, client_id: str, start_date: str) -> dict | None:
+        params = {"product_ids": symbol, "start_date": start_date, "limit": 100}
+        while True:
+            page = self._req("GET", "/api/v3/brokerage/orders/historical/batch", params=params, signed=True)
+            for order in page.get("orders", []):
+                if order.get("client_order_id") == client_id:
+                    return self.parse_fill(order)
+            cursor = page.get("cursor")
+            if not page.get("has_next") or not cursor or cursor == params.get("cursor"):
+                return None
+            params["cursor"] = cursor
 
     def order_status(self, order_id: str) -> dict:
         o = self._req("GET", f"/api/v3/brokerage/orders/historical/{order_id}", signed=True).get("order") or {}

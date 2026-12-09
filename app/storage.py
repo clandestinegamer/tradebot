@@ -4,12 +4,19 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
 from .models import Position
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS order_ledger (
+  id TEXT PRIMARY KEY, mode TEXT NOT NULL, market TEXT NOT NULL, symbol TEXT NOT NULL,
+  side TEXT NOT NULL, status TEXT NOT NULL, intent TEXT NOT NULL, result TEXT,
+  created_at TEXT NOT NULL);
+CREATE UNIQUE INDEX IF NOT EXISTS one_unresolved_order_per_pair
+  ON order_ledger(mode, market, symbol) WHERE status != 'applied';
 CREATE TABLE IF NOT EXISTS state (k TEXT PRIMARY KEY, v TEXT);
 CREATE TABLE IF NOT EXISTS positions (
   key TEXT PRIMARY KEY, symbol TEXT, market TEXT, qty REAL, avg_price REAL,
@@ -49,10 +56,61 @@ class Store:
         self.conn = sqlite3.connect(path, check_same_thread=False)
         self.conn.row_factory = sqlite3.Row
         self.lock = threading.RLock()
+        self._atomic = False
         with self.lock:
             self.conn.executescript(SCHEMA)
             self._migrate()
+            self._commit()
+
+    def _commit(self) -> None:
+        if not self._atomic:
             self.conn.commit()
+
+    @contextmanager
+    def atomic(self):
+        with self.lock:
+            if self._atomic:
+                yield
+                return
+            self.conn.execute("BEGIN IMMEDIATE")
+            self._atomic = True
+            try:
+                yield
+                self.conn.commit()
+            except BaseException:
+                self.conn.rollback()
+                raise
+            finally:
+                self._atomic = False
+
+    def start_order(self, order_id: str, mode: str, market: str, symbol: str, side: str, intent: dict) -> bool:
+        with self.lock:
+            cursor = self.conn.execute(
+                "INSERT OR IGNORE INTO order_ledger VALUES (?, ?, ?, ?, ?, 'submitted', ?, NULL, ?)",
+                (order_id, mode, market, symbol, side, json.dumps(intent), now_iso()))
+            self._commit()
+            return cursor.rowcount == 1
+
+    def unresolved_orders(self, mode: str) -> list[dict]:
+        with self.lock:
+            rows = self.conn.execute(
+                "SELECT * FROM order_ledger WHERE mode=? AND status!='applied' ORDER BY created_at, id", (mode,)
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def finish_order(self, order_id: str, result: dict) -> None:
+        with self.lock:
+            self.conn.execute("UPDATE order_ledger SET status='confirmed', result=? WHERE id=? AND status='submitted'",
+                              (json.dumps(result), order_id))
+            self._commit()
+
+    def apply_order(self, order_id: str, apply) -> None:
+        with self.atomic():
+            row = self.conn.execute("SELECT result FROM order_ledger WHERE id=? AND status='confirmed'",
+                                    (order_id,)).fetchone()
+            if row is not None:
+                apply(json.loads(row["result"]))
+                self.conn.execute("UPDATE order_ledger SET status='applied' WHERE id=?", (order_id,))
 
     def _migrate(self) -> None:
         """Add columns introduced after a database was first created."""
@@ -75,7 +133,7 @@ class Store:
     def set(self, k: str, v) -> None:
         with self.lock:
             self.conn.execute("INSERT OR REPLACE INTO state VALUES (?,?)", (k, json.dumps(v)))
-            self.conn.commit()
+            self._commit()
 
     # ── positions ──
     def positions(self) -> list[Position]:
@@ -95,12 +153,12 @@ class Store:
                 f"INSERT OR REPLACE INTO positions ({','.join(d)}) VALUES ({','.join('?' * len(d))})",
                 list(d.values()),
             )
-            self.conn.commit()
+            self._commit()
 
     def delete_position(self, key: str) -> None:
         with self.lock:
             self.conn.execute("DELETE FROM positions WHERE key=?", (key,))
-            self.conn.commit()
+            self._commit()
 
     # ── logs ──
     def add_trade(self, **t) -> None:
@@ -109,12 +167,19 @@ class Store:
             self.conn.execute(
                 f"INSERT INTO trades ({','.join(t)}) VALUES ({','.join('?' * len(t))})", list(t.values())
             )
-            self.conn.commit()
+            self._commit()
 
     def trades(self, limit: int = 50) -> list[dict]:
         with self.lock:
             rows = self.conn.execute("SELECT * FROM trades ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
         return [dict(r) for r in rows]
+
+    def position_buys(self, key: str, opened_at: str, mode: str) -> list[dict]:
+        with self.lock:
+            rows = self.conn.execute(
+                "SELECT qty, value_krw, fee_krw FROM trades WHERE key=? AND opened_at=? AND mode=? AND side='BUY'",
+                (key, opened_at, mode)).fetchall()
+        return [dict(row) for row in rows]
 
     def trades_since(self, ts_iso: str) -> list[dict]:
         with self.lock:
@@ -127,7 +192,7 @@ class Store:
                 "INSERT INTO signals (ts,key,action,reason,outcome,snapshot) VALUES (?,?,?,?,?,?)",
                 (now_iso(), key, action, reason, outcome, json.dumps(snapshot)),
             )
-            self.conn.commit()
+            self._commit()
 
     def signals(self, limit: int = 50) -> list[dict]:
         with self.lock:
@@ -143,7 +208,7 @@ class Store:
         ts = datetime.now(timezone.utc).replace(second=0, microsecond=0).isoformat()
         with self.lock:
             self.conn.execute("INSERT OR REPLACE INTO equity VALUES (?,?,?)", (ts, equity, cash))
-            self.conn.commit()
+            self._commit()
 
     def equity_curve(self, since_iso: str) -> list[dict]:
         with self.lock:
@@ -156,10 +221,11 @@ class Store:
         with self.lock:
             self.conn.execute("INSERT INTO events (ts,level,msg) VALUES (?,?,?)", (now_iso(), level, msg))
             self.conn.execute("DELETE FROM events WHERE id < (SELECT MAX(id) - 500 FROM events)")
-            self.conn.commit()
+            self._commit()
 
     PAPER_STATE_PREFIXES = ("paper_cash", "start_equity", "day_open:", "last_bar:", "dca_last:", "grid_state:",
-                            "reconcile_result", "drift", "core_", "retest")
+                            "reconcile_result", "drift", "core_", "retest", "maker:", "maker_sell:", "pos_extra:",
+                            "entered_bar:", "basis:", "killed")
 
     def reset_paper(self, starting_cash: float) -> None:
         """Start the paper account over: no positions, no trade history, fresh cash.
@@ -167,10 +233,11 @@ class Store:
         with self.lock:
             for t in ("positions", "trades", "shadow", "signals", "equity"):
                 self.conn.execute(f"DELETE FROM {t}")
+            self.conn.execute("DELETE FROM order_ledger WHERE mode='paper'")
             for k in [r["k"] for r in self.conn.execute("SELECT k FROM state")]:
                 if k.startswith(self.PAPER_STATE_PREFIXES):
                     self.conn.execute("DELETE FROM state WHERE k = ?", (k,))
-            self.conn.commit()
+            self._commit()
         self.set("paper_cash", starting_cash)
         self.set("start_equity", starting_cash)
         self.event("paper account started over")
@@ -185,7 +252,7 @@ class Store:
         cols = ",".join(u)
         with self.lock:
             self.conn.execute(f"INSERT INTO ai_usage ({cols}) VALUES ({','.join('?' * len(u))})", tuple(u.values()))
-            self.conn.commit()
+            self._commit()
 
     def ai_spent_usd(self) -> float:
         with self.lock:
@@ -204,7 +271,7 @@ class Store:
         with self.lock:
             self.conn.execute(
                 f"INSERT INTO shadow ({','.join(d)}) VALUES ({','.join('?' * len(d))})", list(d.values()))
-            self.conn.commit()
+            self._commit()
 
     def shadows(self, status: str | None = None, limit: int = 500) -> list[dict]:
         q, args = "SELECT * FROM shadow", []
@@ -217,7 +284,7 @@ class Store:
     def update_shadow(self, sid: int, **d) -> None:
         with self.lock:
             self.conn.execute(f"UPDATE shadow SET {','.join(f'{k}=?' for k in d)} WHERE id=?", [*d.values(), sid])
-            self.conn.commit()
+            self._commit()
 
     def has_open_shadow(self, key: str, bar_id: str) -> bool:
         with self.lock:
@@ -229,7 +296,7 @@ class Store:
         with self.lock:
             self.conn.execute("INSERT INTO sessions VALUES (?,?,?,?,?,?)",
                               (sid_hash, device, now_iso(), now_iso(), expires, ip))
-            self.conn.commit()
+            self._commit()
 
     def session(self, sid_hash: str) -> dict | None:
         with self.lock:
@@ -239,7 +306,7 @@ class Store:
     def touch_session(self, sid_hash: str) -> None:
         with self.lock:
             self.conn.execute("UPDATE sessions SET last_seen=? WHERE id=?", (now_iso(), sid_hash))
-            self.conn.commit()
+            self._commit()
 
     def sessions(self) -> list[dict]:
         with self.lock:
@@ -251,7 +318,7 @@ class Store:
                 self.conn.execute("DELETE FROM sessions WHERE id=?", (sid_hash,))
             else:
                 self.conn.execute("DELETE FROM sessions")
-            self.conn.commit()
+            self._commit()
 
     def all_trades(self) -> list[dict]:
         with self.lock:

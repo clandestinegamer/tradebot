@@ -9,3 +9,6 @@ android/app/build/
 android/local.properties
 *.apk
 .env.preview
+
+*.keystore
+*.jks

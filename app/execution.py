@@ -192,24 +192,24 @@ class LiveExecutor:
         return abs(qty - before), avg
 
     def _binance_fill(self, f: dict, fx: float, fee_rate: float) -> Fill:
+        terminal = f["state"] in ("FILLED", "CANCELED", "REJECTED", "EXPIRED", "EXPIRED_IN_MATCH")
         if f["qty"] <= 0:
-            return Fill(False, order_id=f["order_id"], message=f"order {f['state']} with no fill")
+            return Fill(False, order_id=f["order_id"], message=f"order {f['state']} with no fill", terminal=terminal)
         fee_usdt = f["fee_usdt"]
         if f["fee_other"]:   # fee paid in BNB etc.: value it at the configured rate
             fee_usdt += f["quote"] * fee_rate
-        return Fill(True, f["qty"], f["avg_price"], fee_usdt * fx, f["order_id"])
+        return Fill(True, f["qty"], f["avg_price"], fee_usdt * fx, f["order_id"], terminal=terminal)
 
     def _coinbase_fill(self, f: dict, fx: float) -> Fill:
-        if f["qty"] <= 0:
-            return Fill(False, order_id=f["order_id"], message=f"order {f['state']} with no fill")
-        return Fill(True, f["qty"], f["avg_price"], f["fee_usd"] * fx, f["order_id"])
+        return Fill(f["qty"] > 0, f["qty"], f["avg_price"], f["fee_usd"] * fx, f["order_id"],
+                    f"Coinbase order state: {f['state']}", terminal=f["state"] in ("FILLED", "CANCELLED", "EXPIRED", "FAILED"))
 
     # ── maker-first buys (Coinbase only) ──
     def maker_supported(self, s: SymbolCfg) -> bool:
         return s.market == "coinbase" and self._coinbase_ready() and self.cfg.maker_fee_rate(s.market) is not None
 
-    def place_maker_buy(self, s: SymbolCfg, qty: float, limit: float, fx: float) -> str:
-        return self.coinbase.buy_limit_post_only(s.symbol, qty, limit)
+    def place_maker_buy(self, s: SymbolCfg, qty: float, limit: float, fx: float, client_id: str = "") -> str:
+        return self.coinbase.buy_limit_post_only(s.symbol, qty, limit, **({"client_id": client_id} if client_id else {}))
 
     def poll_maker_buy(self, s: SymbolCfg, order: dict, price: float, fx: float) -> tuple[str, Fill | None]:
         f = self.coinbase.order_status(order["order_id"])
@@ -221,14 +221,18 @@ class LiveExecutor:
         return "open", None
 
     def cancel_maker_buy(self, s: SymbolCfg, order: dict, fx: float) -> Fill | None:
+        state, fill = self.poll_maker_buy(s, order, 0, fx)
+        if state != "open":
+            return fill
         self.coinbase.cancel(order["order_id"])
-        f = self.coinbase.order_status(order["order_id"])
-        fill = self._coinbase_fill(f, fx)
-        return fill if fill.ok else None
+        state, fill = self.poll_maker_buy(s, order, 0, fx)
+        if state == "open":
+            raise RuntimeError("Coinbase cancellation is awaiting confirmation")
+        return fill
 
     # ── maker exits (Coinbase only) ──
-    def place_maker_sell(self, s: SymbolCfg, qty: float, limit: float, fx: float) -> str:
-        return self.coinbase.sell_limit_post_only(s.symbol, qty, limit)
+    def place_maker_sell(self, s: SymbolCfg, qty: float, limit: float, fx: float, client_id: str = "") -> str:
+        return self.coinbase.sell_limit_post_only(s.symbol, qty, limit, **({"client_id": client_id} if client_id else {}))
 
     def poll_maker_sell(self, s: SymbolCfg, order: dict, price: float, fx: float) -> tuple[str, Fill | None]:
         return self.poll_maker_buy(s, order, price, fx)     # same order-status call for either side
@@ -275,21 +279,40 @@ class LiveExecutor:
         return Fill(True, filled, price, filled * price * fx * self.cfg.fee_rate(s.market), oid)
 
     # ── orders ──
-    def buy(self, s: SymbolCfg, qty: float, price: float, fx: float) -> Fill:
+    @staticmethod
+    def _upbit_fill(f: dict, order_id: str) -> Fill:
+        return Fill(f["qty"] > 0, f["qty"], f["avg_price"], f["fee"], order_id,
+                    f"Upbit order state: {f['state']}", terminal=f["state"] in ("done", "cancel"))
+
+    def recover_market_order(self, market: str, symbol: str, client_id: str, created_at: str, fx: float) -> Fill | None:
+        if market == "upbit":
+            f = self.upbit.order_by_identifier(client_id)
+            return self._upbit_fill(f, f["order_id"])
+        if market == "binance":
+            f = self.binance.order_by_client_id(symbol, client_id)
+            return self._binance_fill(f, fx, self.cfg.fee_rate(market))
+        if market == "coinbase":
+            f = self.coinbase.find_order(symbol, client_id, created_at)
+            return self._coinbase_fill(f, fx) if f else None
+        return None
+
+    def find_maker_order(self, symbol: str, order: dict) -> str | None:
+        f = self.coinbase.find_order(symbol, order["client_id"], order["created_at"])
+        return f["order_id"] if f else None
+
+    def buy(self, s: SymbolCfg, qty: float, price: float, fx: float, client_id: str = "") -> Fill:
         fee_rate = self.cfg.fee_rate(s.market)
         if s.market == "binance":
-            return self._binance_fill(self.binance.buy_market_quote(s.symbol, qty * price), fx, fee_rate)
+            return self._binance_fill(self.binance.buy_market_quote(s.symbol, qty * price, **({"client_id": client_id} if client_id else {})), fx, fee_rate)
         if s.market == "coinbase":
-            return self._coinbase_fill(self.coinbase.buy_market_quote(s.symbol, qty * price), fx)
+            return self._coinbase_fill(self.coinbase.buy_market_quote(s.symbol, qty * price, **({"client_id": client_id} if client_id else {})), fx)
         if s.market == "etrade":
             self.last_note = ""
             return self._etrade_order(s, "buy", int(qty), price, fx)
         if s.market == "upbit":
-            o = self.upbit.buy_market_krw(s.symbol, qty * price)
+            o = self.upbit.buy_market_krw(s.symbol, qty * price, **({"identifier": client_id} if client_id else {}))
             f = self.upbit.wait_fill(o["uuid"])
-            if f["qty"] <= 0:
-                return Fill(False, order_id=o["uuid"], message=f"order {f['state']} with no fill")
-            return Fill(True, f["qty"], f["avg_price"], f["fee"], o["uuid"])
+            return self._upbit_fill(f, o["uuid"])
 
         before, _ = self._kis_qty(s)
         self.last_note = ""
@@ -306,29 +329,27 @@ class LiveExecutor:
         px = price if s.market == "kis_us" else (avg or price)
         return Fill(True, filled, px, filled * px * fx * fee_rate, oid)
 
-    def sell(self, s: SymbolCfg, qty: float, price: float, fx: float) -> Fill:
+    def sell(self, s: SymbolCfg, qty: float, price: float, fx: float, client_id: str = "") -> Fill:
         fee_rate = self.cfg.fee_rate(s.market)
         if s.market == "binance":
             held = self.binance.balances().get(self.binance.symbol_info(s.symbol)["base"], 0.0)
             qty = min(qty, held)   # never try to sell more than the wallet holds
             if qty <= 0:
                 return Fill(False, message="Binance shows none of this coin to sell")
-            return self._binance_fill(self.binance.sell_market(s.symbol, qty), fx, fee_rate)
+            return self._binance_fill(self.binance.sell_market(s.symbol, qty, **({"client_id": client_id} if client_id else {})), fx, fee_rate)
         if s.market == "coinbase":
             held = self.coinbase.balances().get(self.coinbase.symbol_info(s.symbol)["base"], 0.0)
             qty = min(qty, held)
             if qty <= 0:
                 return Fill(False, message="Coinbase shows none of this coin to sell")
-            return self._coinbase_fill(self.coinbase.sell_market(s.symbol, qty), fx)
+            return self._coinbase_fill(self.coinbase.sell_market(s.symbol, qty, **({"client_id": client_id} if client_id else {})), fx)
         if s.market == "etrade":
             self.last_note = ""
             return self._etrade_order(s, "sell", int(qty), price, fx)
         if s.market == "upbit":
-            o = self.upbit.sell_market(s.symbol, qty)
+            o = self.upbit.sell_market(s.symbol, qty, **({"identifier": client_id} if client_id else {}))
             f = self.upbit.wait_fill(o["uuid"])
-            if f["qty"] <= 0:
-                return Fill(False, order_id=o["uuid"], message=f"order {f['state']} with no fill")
-            return Fill(True, f["qty"], f["avg_price"], f["fee"], o["uuid"])
+            return self._upbit_fill(f, o["uuid"])
 
         before, _ = self._kis_qty(s)
         qty = min(int(qty), int(before))

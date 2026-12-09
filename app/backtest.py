@@ -162,7 +162,7 @@ class SymbolSim:
             self.pos_fee -= buy_fee
         return value - fee
 
-    def scale(self, i: int, cash_available: float = float("inf")) -> float:
+    def scale(self, i: int, cash_available: float = float("inf"), allow_add: bool = True) -> float:
         """Partial profit / pyramiding inside bar i, at the trigger level. Returns net cash (+ in, − out)."""
         r, pos = self.risk, self.pos
         if pos is None or (r.partial_r <= 0 and r.pyramid_r <= 0):
@@ -179,7 +179,7 @@ class SymbolSim:
                     self.partial_done = True
                     cash += self.close(max(self.o[i], level), i, f"partial +{r.partial_r:g}R", q)
         pos = self.pos
-        if pos and r.pyramid_r > 0 and self.adds == 0 and pos.stop >= self.entry0:
+        if allow_add and pos and r.pyramid_r > 0 and self.adds == 0 and pos.stop >= self.entry0:
             level = self.entry0 + r.pyramid_r * one_r
             if self.h[i] >= level:
                 px = max(self.o[i], level) * (1 + SLIP)
@@ -283,9 +283,17 @@ def run_backtest(candles: pd.DataFrame, strategy_name: str, market: str, risk: R
     end = len(candles) if end is None else end
     start = max(start, sim.min_bars)
     start_cash, curve = cash, []
+    day, opening_equity, buys = None, cash, 0
     for i in range(start, end):
+        bar_day = _date_key(sim.idx[i])
+        if bar_day != day:
+            day, opening_equity, buys = bar_day, curve[-1] if curve else cash, 0
         cash += sim.protective_exits(i)
-        cash += sim.scale(i, cash)
+        equity = cash + (sim.pos.qty * sim.o[i] * fx if sim.pos else 0)
+        day_pnl = (equity / opening_equity - 1) * 100 if opening_equity else 0.0
+        adds_before = sim.adds
+        cash += sim.scale(i, cash, allow_add=not rm.check_account(0, buys, day_pnl))
+        buys += max(0, sim.adds - adds_before)
         sig, px = sim.signal(i)
         if sig.action == "SELL" and sim.pos:
             cash += sim.exit_signal(i, px, sig.reason)   # market sell, or a limit sell with maker exits on
@@ -293,7 +301,7 @@ def run_backtest(candles: pd.DataFrame, strategy_name: str, market: str, risk: R
             allowed = (regime is None or not getattr(sim.strat, "use_regime", True)
                        or regime.get(_date_key(sim.idx[i]), True))
             plan = rm.plan_buy(market=market, price=px, atr=sig.atr, fx=fx, fee_rate=fee_rate,
-                               equity_krw=cash, cash_krw=cash, n_open=0, trades_today=0, day_pnl_pct=0)
+                               equity_krw=cash, cash_krw=cash, n_open=0, trades_today=buys, day_pnl_pct=day_pnl)
             if allowed and plan.ok:
                 plan.atr = sig.atr
                 if maker and not sim.strat.uses_forming_bar:
@@ -301,8 +309,10 @@ def run_backtest(candles: pd.DataFrame, strategy_name: str, market: str, risk: R
                     if mpx is not None:
                         plan.stop -= px - mpx
                         cash -= sim.enter(i, mpx, plan, sig.reason, maker=True)
+                        buys += 1
                 else:
                     cash -= sim.enter(i, px, plan, sig.reason)
+                    buys += 1
         sim.end_of_bar(i)
         curve.append(cash + sim.mark(i))
     if sim.pos:
@@ -332,11 +342,22 @@ def run_portfolio(specs: list[dict], risk: RiskCfg, cash: float = 10_000_000,
     rm = RiskManager(risk)
     start_cash, curve, marks, last_i = cash, [], {k: 0.0 for k in sims}, {}
     exposure = []
+    day, opening_equity, buys = None, cash, 0
     for ts in sorted(timeline):
+        bar_day = _date_key(ts)
+        if bar_day != day:
+            day, opening_equity, buys = bar_day, curve[-1] if curve else cash, 0
         events = timeline[ts]
         for key, i in events:
-            cash += sims[key].protective_exits(i)
-            cash += sims[key].scale(i, cash)
+            sim = sims[key]
+            cash += sim.protective_exits(i)
+            marks[key] = sim.pos.qty * sim.o[i] * sim.fx if sim.pos else 0.0
+            equity = cash + sum(marks.values())
+            day_pnl = (equity / opening_equity - 1) * 100 if opening_equity else 0.0
+            adds_before = sim.adds
+            cash += sim.scale(i, cash, allow_add=not rm.check_account(0, buys, day_pnl))
+            buys += max(0, sim.adds - adds_before)
+            marks[key] = sim.pos.qty * sim.o[i] * sim.fx if sim.pos else 0.0
         intents = []
         for key, i in events:
             sim = sims[key]
@@ -354,13 +375,16 @@ def run_portfolio(specs: list[dict], risk: RiskCfg, cash: float = 10_000_000,
             held = [k for k, s in sims.items() if s.pos]
             group = next((g for g in (groups or []) if key in g), [])
             equity = cash + sum(marks[k] for k in held)
+            day_pnl = (equity / opening_equity - 1) * 100 if opening_equity else 0.0
             plan = rm.plan_buy(market=sim.market, price=px, atr=sig.atr, fx=sim.fx, fee_rate=sim.fee,
-                               equity_krw=equity, cash_krw=cash, n_open=len(held), trades_today=0, day_pnl_pct=0,
+                               equity_krw=equity, cash_krw=cash, n_open=len(held), trades_today=buys, day_pnl_pct=day_pnl,
                                group_open=sum(1 for k in held if k in group),
                                max_per_group=max_per_group if group else 0)
             if plan.ok:
                 plan.atr = sig.atr
                 cash -= sim.enter(i, px, plan, sig.reason)
+                buys += 1
+                marks[key] = sim.pos.qty * px * sim.fx
         for key, i in events:
             sims[key].end_of_bar(i)
             marks[key] = sims[key].mark(i)

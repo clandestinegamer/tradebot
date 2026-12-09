@@ -54,7 +54,30 @@ jobs:
           java-version: "17"
 
       # GitHub's Ubuntu runners already include the Android SDK, and Gradle fetches missing parts.
+      - name: Configure Android release signing
+        id: android-signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.TRADEBOT_ANDROID_KEYSTORE_BASE64 }}
+          TRADEBOT_ANDROID_STORE_PASSWORD: ${{ secrets.TRADEBOT_ANDROID_STORE_PASSWORD }}
+          TRADEBOT_ANDROID_KEY_ALIAS: ${{ secrets.TRADEBOT_ANDROID_KEY_ALIAS }}
+          TRADEBOT_ANDROID_KEY_PASSWORD: ${{ secrets.TRADEBOT_ANDROID_KEY_PASSWORD }}
+        run: |
+          if [[ -z "$KEYSTORE_BASE64" || -z "$TRADEBOT_ANDROID_STORE_PASSWORD" ||
+                -z "$TRADEBOT_ANDROID_KEY_ALIAS" || -z "$TRADEBOT_ANDROID_KEY_PASSWORD" ]]; then
+            echo "::notice::Android release skipped until replacement signing secrets are configured."
+            exit 0
+          fi
+          umask 077
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/tradebot-release.keystore"
+          echo "enabled=true" >> "$GITHUB_OUTPUT"
+
       - name: Build APK
+        if: steps.android-signing.outputs.enabled == 'true'
+        env:
+          TRADEBOT_ANDROID_KEYSTORE: ${{ runner.temp }}/tradebot-release.keystore
+          TRADEBOT_ANDROID_STORE_PASSWORD: ${{ secrets.TRADEBOT_ANDROID_STORE_PASSWORD }}
+          TRADEBOT_ANDROID_KEY_ALIAS: ${{ secrets.TRADEBOT_ANDROID_KEY_ALIAS }}
+          TRADEBOT_ANDROID_KEY_PASSWORD: ${{ secrets.TRADEBOT_ANDROID_KEY_PASSWORD }}
         working-directory: android
         run: |
           APP_VERSION=$((100 + $(git rev-list --count HEAD -- .)))
@@ -64,6 +87,7 @@ jobs:
           cp app/build/outputs/apk/release/app-release.apk ../TradeBot.apk
 
       - name: Write version.json
+        if: steps.android-signing.outputs.enabled == 'true'
         run: |
           SHA=$(sha256sum TradeBot.apk | cut -d' ' -f1)
           printf '{"versionCode": %s, "versionName": "1.%s", "sha256": "%s", "commit": "%s"}\n' \
@@ -71,6 +95,7 @@ jobs:
           cat version.json
 
       - name: Publish release
+        if: steps.android-signing.outputs.enabled == 'true'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: android-latest

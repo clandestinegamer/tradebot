@@ -44,3 +44,4 @@ class Fill:
     fee_krw: float = 0.0
     order_id: str = ""
     message: str = ""
+    terminal: bool = True
