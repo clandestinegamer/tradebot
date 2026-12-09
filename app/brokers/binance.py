@@ -148,21 +148,34 @@ class BinanceClient:
                 return float(b["free"])
         return 0.0
 
-    def buy_market_quote(self, symbol: str, quote_amount: float) -> dict:
+    def buy_market_quote(self, symbol: str, quote_amount: float, client_id: str = "") -> dict:
         """Market buy spending `quote_amount` USDT."""
-        o = self._req("POST", "/api/v3/order", {"symbol": symbol, "side": "BUY", "type": "MARKET",
+        identity = {"newClientOrderId": client_id} if client_id else {}
+        o = self._req("POST", "/api/v3/order", {**identity, "symbol": symbol, "side": "BUY", "type": "MARKET",
                                                  "quoteOrderQty": f"{quote_amount:.2f}",
                                                  "newOrderRespType": "FULL"}, signed=True)
         return self.parse_fill(symbol, o)
 
-    def sell_market(self, symbol: str, qty: float) -> dict:
+    def sell_market(self, symbol: str, qty: float, client_id: str = "") -> dict:
         q = self.floor_qty(symbol, qty)
         if q <= 0:
             raise BinanceError(f"{symbol}: quantity {qty} is below the minimum step")
-        o = self._req("POST", "/api/v3/order", {"symbol": symbol, "side": "SELL", "type": "MARKET",
+        identity = {"newClientOrderId": client_id} if client_id else {}
+        o = self._req("POST", "/api/v3/order", {**identity, "symbol": symbol, "side": "SELL", "type": "MARKET",
                                                  "quantity": f"{q:.8f}".rstrip("0").rstrip("."),
                                                  "newOrderRespType": "FULL"}, signed=True)
         return self.parse_fill(symbol, o)
+
+    def order_by_client_id(self, symbol: str, client_id: str) -> dict:
+        order = self._req("GET", "/api/v3/order", {"symbol": symbol, "origClientOrderId": client_id}, signed=True)
+        executed = float(order.get("executedQty", 0))
+        if executed:
+            fills = self._req("GET", "/api/v3/myTrades", {"symbol": symbol, "orderId": order["orderId"],
+                                                        "limit": 1000}, signed=True)
+            if not math.isclose(sum(float(f["qty"]) for f in fills), executed, rel_tol=1e-9):
+                raise BinanceError("order trades do not yet match executed quantity")
+            order["fills"] = fills
+        return self.parse_fill(symbol, order)
 
     def parse_fill(self, symbol: str, o: dict) -> dict:
         """qty (net of any fee taken in the coin itself), average price, fee in USDT, order id."""

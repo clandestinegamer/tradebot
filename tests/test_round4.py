@@ -108,11 +108,11 @@ class GHttp:
     def get(self, url, headers=None, timeout=None):
         if not self.up:
             raise ConnectionError("down")
-        return SimpleNamespace(status_code=200, json=lambda: {"positions": [
+        return SimpleNamespace(status_code=200, json=lambda: {"mode": "live", "positions": [
             {"key": "upbit:KRW-BTC", "symbol": "KRW-BTC", "market": "upbit", "qty": 0.01, "stop": 100.0}]})
 
 
-def test_guardian_takes_over_and_sells(tmp_path):
+def test_guardian_alerts_without_selling_during_network_partition(tmp_path):
     msgs, sold = [], []
     upbit = SimpleNamespace(access_key="k", price=lambda m: 95.0, sell_market=lambda m, q: sold.append((m, q)) or {"uuid": "u1"})
     http = GHttp()
@@ -124,9 +124,9 @@ def test_guardian_takes_over_and_sells(tmp_path):
     g.step(now=1100)                       # down < 5 min: just waits
     assert not sold and not msgs
     g.step(now=1500)                       # down > 5 min: takes over, stop hit → sells
-    assert sold == [("KRW-BTC", 0.01)] and any("STOP HIT" in m for m in msgs)
+    assert not sold and any("STOP HIT" in m for m in msgs)
     g.step(now=1560)                       # doesn't sell twice
-    assert len(sold) == 1
+    assert sum("STOP HIT" in m for m in msgs) == 1
     http.up = True
     g.step(now=1600)
     assert any("back online" in m for m in msgs) and not g.state["taken_over"]

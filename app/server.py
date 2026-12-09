@@ -307,7 +307,7 @@ def build_app(cfg: Config | None = None, engine: Engine | None = None, run_loop:
             s = engine.cfg.symbol(p.key)
             out.append({"key": p.key, "symbol": p.symbol, "market": p.market, "qty": p.qty, "stop": p.stop,
                         "exchange": s.exchange if s else "NASD"})
-        return {"ts": datetime.now(timezone.utc).isoformat(), "last_tick": engine.last_tick, "positions": out}
+        return {"ts": datetime.now(timezone.utc).isoformat(), "last_tick": engine.last_tick, "mode": engine.ex.mode, "positions": out}
 
     # ── login / sessions ──
     @app.get("/api/login-info")
@@ -474,6 +474,17 @@ def build_app(cfg: Config | None = None, engine: Engine | None = None, run_loop:
             "momentum_scores": store.get("momentum_scores") if c.ranking.enabled else None,
             "ai_budget": e.ai.budget.summary(equity, start, e._usdkrw()) if e.ai.budget else None,
         }
+
+    @app.get("/api/orders/unresolved", dependencies=[Depends(auth)])
+    def unresolved_orders():
+        market = [{k: entry[k] for k in ("id", "market", "symbol", "side", "status", "created_at")}
+                  for entry in engine.orders.pending()]
+        maker = [{"symbol": s.symbol, "market": s.market, "side": side,
+                  "id": order.get("order_id") or order.get("client_id")}
+                 for s in engine.cfg.symbols
+                 for side, order in (("buy", engine.pending_order(s.key)), ("sell", engine.pending_sell(s.key)))
+                 if order]
+        return {"market": market, "maker": maker}
 
     @app.get("/api/trades", dependencies=[Depends(auth)])
     def trades(limit: int = 50):

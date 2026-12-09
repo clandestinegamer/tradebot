@@ -110,16 +110,23 @@ class UpbitClient:
                 return float(a["balance"])  # "balance" excludes "locked" (funds in open orders)
         return 0.0
 
-    def buy_market_krw(self, market: str, krw: float) -> dict:
+    def buy_market_krw(self, market: str, krw: float, identifier: str = "") -> dict:
         params = {"market": market, "side": "bid", "ord_type": "price", "price": str(int(krw))}
+        if identifier:
+            params["identifier"] = identifier
         return self._req("POST", "/orders", params, auth=True)
 
-    def sell_market(self, market: str, volume: float) -> dict:
+    def sell_market(self, market: str, volume: float, identifier: str = "") -> dict:
         params = {"market": market, "side": "ask", "ord_type": "market", "volume": f"{volume:.8f}"}
+        if identifier:
+            params["identifier"] = identifier
         return self._req("POST", "/orders", params, auth=True)
 
     def order(self, order_uuid: str) -> dict:
         return self._req("GET", "/order", {"uuid": order_uuid}, auth=True)
+
+    def order_by_identifier(self, identifier: str) -> dict:
+        return self.parse_fill(self._req("GET", "/order", {"identifier": identifier}, auth=True))
 
     def wait_fill(self, order_uuid: str, timeout: float = 15) -> dict:
         """Poll until the order is finished. Returns qty, avg price and fee (KRW)."""
@@ -131,11 +138,16 @@ class UpbitClient:
             if o.get("state") in ("done", "cancel"):
                 break
             time.sleep(0.7)
+        return self.parse_fill(o)
+
+    @staticmethod
+    def parse_fill(o: dict) -> dict:
         trades = o.get("trades") or []
         qty = sum(float(t["volume"]) for t in trades)
         funds = sum(float(t["funds"]) for t in trades)
         return {
             "state": o.get("state"),
+            "order_id": o.get("uuid", ""),
             "qty": qty,
             "avg_price": funds / qty if qty else 0.0,
             "fee": float(o.get("paid_fee") or 0),

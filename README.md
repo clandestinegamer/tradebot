@@ -248,23 +248,12 @@ The sell is a market order, so in a fast drop the fill can be below the stop. Th
 
 **Unfilled US orders.** If a US limit order hasn't filled after 20 seconds, the bot re-prices it 0.5% further, up to 2 times, then cancels whatever is left. You get an alert either way. (`[execution] us_retries`, `us_step_pct`)
 
-**Guardian: stops that survive a dead server.** Your stops live in the bot, so if the server dies they stop working. The guardian is a small program for a *second* machine (your old Windows PC, a second cheap VPS or a Raspberry Pi):
+**Guardian: outage alerts from a second machine.** Set the same `GUARDIAN_TOKEN` on both machines, configure Telegram or KakaoTalk alerts on the guardian, and run `python -m app.guardian --url https://bot.yourdomain.com`. Crypto prices use public quotes. KIS credentials are optional for stock quotes.
 
-1. On the bot server, set `GUARDIAN_TOKEN=<long random string>` in `.env` and restart.
-2. On the second machine, copy the `tradebot` folder, `pip install requests PyJWT python-dotenv`, and create a `.env` with the same `GUARDIAN_TOKEN` plus your Telegram/Kakao alert keys.
-3. Optional, so it can sell on its own: create a **separate Upbit or Binance API key** whitelisted to the second machine's IP (trading permission only, never withdrawals), and add your KIS keys.
-4. Run `python -m app.guardian --url https://bot.yourdomain.com`. On Windows, Task Scheduler can start it at login.
+The guardian reads stop levels every 30 seconds. After 5 minutes without contact, it watches the last snapshot and alerts on a stop breach. Check the exchange and close the position manually if it is still open. Network outages can leave the primary bot trading, so the guardian issues alerts only. Paper snapshots are ignored.
 
-It copies your positions and stops every 30 seconds. If the bot can't be reached for 5 minutes, you get an alert and the guardian starts watching prices itself. When a stop is hit, it sells (if it has keys) or sends a "SELL NOW" alert.
+**Recovering an uncertain order.** Check `GET /api/orders/unresolved` with your dashboard session token. Exchange orders are queried by their saved client ID on Upbit, Binance and Coinbase. A missing order or an unavailable API leaves the order unresolved and blocks new live entries. Confirm the exchange outcome before attempting a manual replacement. KIS and E*TRADE need operator reconciliation after an ambiguous submission.
 
-| Broker | What the guardian can do |
-|---|---|
-| Upbit, Binance | Watch the price and sell, if you gave it its own key |
-| KIS | Watch the price and sell, if you gave it your KIS keys |
-| Coinbase | Watch the price only, then send "SELL NOW". Coinbase keys are locked to the bot server's IP, so sell in the Coinbase app |
-| E*TRADE | Watch the price only, then send "SELL NOW". E*TRADE needs your daily login, so sell in the E*TRADE app | When the bot comes back, it tells you what happened. Insights shows when the guardian last checked in.
-
-*Why not stop orders at the broker?* Upbit has stop orders (예약주문) in its app, but I couldn't confirm the API can create them, and KIS doesn't offer true stop orders through its API. Coinbase and Binance do offer stop orders, but the bot doesn't place them yet: their stops live in the bot like everyone else's, so the guardian (or your own eyes) is the backup if the server dies.
 
 **Nightly backups** run at 03:00 KST. They're encrypted if `TRADEBOT_PASSPHRASE` is set, the last 14 are kept, and they're sent to your Telegram chat if that's set up. They can also go anywhere with `BACKUP_COMMAND` (for example `rclone copy … gdrive:TradeBot`). To back up immediately, use Settings → Back up now. To restore, stop the bot and run `python -m app.backup restore <file>`.
 
@@ -313,6 +302,9 @@ All of these work in backtests and walk-forward, so test them there before switc
 
 ## 11. Security
 
+Android releases require a replacement signing key. Set GitHub Actions secrets `TRADEBOT_ANDROID_KEYSTORE_BASE64`, `TRADEBOT_ANDROID_STORE_PASSWORD`, `TRADEBOT_ANDROID_KEY_ALIAS`, and `TRADEBOT_ANDROID_KEY_PASSWORD` before publishing another APK. The previous signing key was public. Existing sideloaded installations signed with it require a fresh installation when the release uses the replacement key. Record the server URL before removing the old client.
+
+
 1. **Two-step login:** run `python -m app.security totp-setup`, add the key to Google Authenticator or Authy, and put `TOTP_SECRET` in `.env`. Signing in then needs your password plus the 6-digit code.
 2. **Per-device sessions:** each phone or browser that signs in gets its own 30-day session. **Settings → Signed-in devices** shows them, and you can sign any of them out. After 5 wrong attempts from one address, that address is locked out for 15 minutes, and you're alerted after 3.
 3. **Encrypted keys on the server:** `python -m app.vault encrypt .env` creates `secrets.enc`. Delete `.env`, then start with `TRADEBOT_PASSPHRASE` set (for example `TRADEBOT_PASSPHRASE=... docker compose up -d`, typed in, not saved in a file). Anyone who copies the disk gets only encrypted data.
@@ -359,7 +351,7 @@ A walk-forward test tries every combination of settings on one stretch of histor
 - The Upbit premium uses the daily ECB USD/KRW rate, so it's approximate to within the day's currency move.
 - Bitcoin ETF flows arrive once a day after the US close, so the filter reacts to yesterday's flows.
 - Grids use market orders when the price crosses a step (checked every minute), so fills can be a little past the step price.
-- The guardian protects swing positions only. Long-term holdings (core, DCA, grid, parking) have no stops by design.
+- The guardian monitors swing positions only. Long-term holdings (core, DCA, grid, parking) have no stops by design.
 - Stock real-time checks poll every 10 seconds instead of using KIS's live feed, which needs a separate approval-key setup.
 - The KIS unfilled-order list works only on real accounts. On the mock server, fills are detected from your balance.
 - KRX earnings dates aren't covered; the earnings filter is US only.

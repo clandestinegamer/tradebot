@@ -16,24 +16,24 @@ android {
         versionName "1.${(project.findProperty('appVersion') ?: '1')}"
     }
 
-    // One fixed key so each new APK installs over the old one (Android refuses
-    // updates signed with a different key). It only signs this sideloaded app.
+    def releaseKey = System.getenv('TRADEBOT_ANDROID_KEYSTORE')
     signingConfigs {
-        shared {
-            storeFile file('tradebot.keystore')
-            storePassword 'tradebot'
-            keyAlias 'tradebot'
-            keyPassword 'tradebot'
+        if (releaseKey) {
+            releaseKeyConfig {
+                storeFile file(releaseKey)
+                storePassword System.getenv('TRADEBOT_ANDROID_STORE_PASSWORD')
+                keyAlias System.getenv('TRADEBOT_ANDROID_KEY_ALIAS')
+                keyPassword System.getenv('TRADEBOT_ANDROID_KEY_PASSWORD')
+            }
         }
     }
 
     buildTypes {
         release {
             minifyEnabled false
-            signingConfig signingConfigs.shared
-        }
-        debug {
-            signingConfig signingConfigs.shared
+            if (releaseKey) {
+                signingConfig signingConfigs.releaseKeyConfig
+            }
         }
     }
 

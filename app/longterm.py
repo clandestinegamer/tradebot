@@ -75,11 +75,15 @@ class LongTerm:
         if qty * price * fx > cash * 0.995:
             self.e.store.event(f"{s.symbol}: {reason} skipped — not enough cash", "warn")
             return False
-        fill = self.e.ex.buy(s, qty, price, fx)
+        fill = self.e.orders.submit(s, "buy", qty, price, fx, kind="long_buy", key=key, reason=reason)
         if not fill.ok:
             self.e.store.event(f"{s.symbol}: {reason} buy failed — {fill.message}", "error")
             return False
+        return fill.terminal
+
+    def record_buy(self, key, s, fill, price, fx, reason) -> None:
         p = self.e.store.position(key)
+        self.e.add_entry_basis(key, fill, fx, p)
         if p:
             total = p.qty + fill.qty
             p.avg_price = (p.qty * p.avg_price + fill.qty * fill.price) / total
@@ -96,7 +100,6 @@ class LongTerm:
         self.e.store.event(f"{key.split(':')[0].upper()} BUY {s.symbol} {fill.qty:g} — {reason}")
         self.e.notify(f"🟦 {reason}: bought {fill.qty:g} {s.symbol} ≈ ₩{fill.qty * fill.price * fx:,.0f}"
                       + (" [paper]" if self.e.ex.mode == "paper" else ""))
-        return True
 
     def _sell(self, key: str, s: SymbolCfg, qty: float, reason: str) -> float:
         p = self.e.store.position(key)
@@ -105,16 +108,20 @@ class LongTerm:
         qty = min(qty, p.qty)
         price = self.e.data.price(s)
         fx = self.e.data.fx(s)
-        fill = self.e.ex.sell(s, qty, price, fx)
+        fill = self.e.orders.submit(s, "sell", qty, price, fx, kind="long_sell", key=key, reason=reason)
         if not fill.ok:
             self.e.store.event(f"{s.symbol}: {reason} sell failed — {fill.message}", "error")
             self.e.notify(f"🚨 {s.symbol} sell failed ({reason}): {fill.message}", key=f"ltsell:{key}")
             return 0.0
-        cost = fill.qty * p.avg_price * fx
-        pnl = fill.qty * fill.price * fx - cost - fill.fee_krw
+        return fill.qty * fill.price * fx if fill.terminal else 0.0
+
+    def record_sell(self, key, s, p, fill, price, fx, reason) -> None:
+        cost, buy_fee = self.e.allocate_entry_basis(p, fill.qty, fx)
+        pnl = fill.qty * fill.price * fx - cost - fill.fee_krw - buy_fee
         p.qty -= fill.qty
-        if p.qty <= 1e-9 or (s.market in ("upbit", "binance", "coinbase") and p.qty * price * fx < 1000):
+        if p.qty <= 1e-9:
             self.e.store.delete_position(key)
+            self.e.store.set(f"basis:{key}", None)
         else:
             self.e.store.save_position(p)
         self.e.store.add_trade(key=key, symbol=s.symbol, market=s.market, side="SELL", qty=fill.qty, price=fill.price,
@@ -125,7 +132,6 @@ class LongTerm:
         self.e.store.event(f"{key.split(':')[0].upper()} SELL {s.symbol} {fill.qty:g} — P&L ₩{pnl:,.0f} ({reason})")
         self.e.notify(f"🟪 {reason}: sold {fill.qty:g} {s.symbol}, P&L ₩{pnl:,.0f}"
                       + (" [paper]" if self.e.ex.mode == "paper" else ""))
-        return fill.qty * fill.price * fx
 
     def refresh_prices(self) -> None:
         for p in self.e.store.positions():
