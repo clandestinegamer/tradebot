@@ -101,10 +101,29 @@ def _why_quiet(engine, cs: list[SymbolCfg]) -> list[dict]:
         if not c.enabled:
             why = "switched off in the watchlist"
         elif sg:
-            why = f"last buy signal {sg['ts'][:16].replace('T', ' ')} UTC: {sg['outcome']}"
+            why = f"last buy signal {sg['ts'][:16].replace('T', ' ')} UTC: {_explain(sg, c.strategy)}"
         else:
             why = "its strategy hasn't seen a buy setup yet"
         out.append({"symbol": c.symbol, "strategy": c.strategy, "why": why})
+    return out
+
+
+_EVENT_DAY = ("FOMC", "CPI", "jobs report", "custom event")
+
+
+def _explain(sg: dict, strategy: str) -> str:
+    """Turn a logged buy outcome into plain words that name the filter that said no."""
+    out, reason = sg.get("outcome") or "", (sg.get("reason") or "").strip()
+    if out == "filtered":
+        return f"the {strategy} strategy's own entry rule said no: {reason or 'no detail logged'}"
+    if out.startswith("blocked by market regime"):
+        return (f"{out} (the 50-day filter: no bot buys while BTC is under its 50-day average; "
+                "[regime] in config.toml)")
+    if out.startswith("blocked by market conditions"):
+        if any(k in out for k in _EVENT_DAY):
+            return (f"{out} (news-day filter: no bot buys for that whole New York calendar day; "
+                    "[signals] macro in config.toml)")
+        return f"{out} ([signals] in config.toml)"
     return out
 
 

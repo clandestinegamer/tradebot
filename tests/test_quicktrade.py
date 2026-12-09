@@ -143,7 +143,12 @@ def test_trade_tab_lists_strategy_trades_and_says_why_when_there_are_none():
     b = qt.board(eng, sym.key)
     assert b["fills"] == [] and "hasn't seen a buy setup" in b["quiet"][0]["why"]
     eng.store.add_signal(sym.key, "BUY", "breakout", "blocked by market regime: BTC under its 50-day average", {})
-    assert "blocked by market regime" in qt.board(eng, sym.key)["quiet"][0]["why"]
+    assert "50-day filter" in qt.board(eng, sym.key)["quiet"][0]["why"]
+    eng.store.add_signal(sym.key, "BUY", "breakout", "blocked by market conditions: FOMC rate decision (2026-12-09 US)", {})
+    assert "news-day filter" in qt.board(eng, sym.key)["quiet"][0]["why"]
+    eng.store.add_signal(sym.key, "BUY", "uptrend, but price is below its 200-candle average", "filtered", {})
+    why = qt.board(eng, sym.key)["quiet"][0]["why"]
+    assert "own entry rule said no: uptrend, but price is below its 200-candle average" in why
     from tests.test_maker import buy_signal
     eng.cfg.execution.maker_orders = False
     buy_signal(eng, sym, 100.0)                        # a strategy buy, not a Trade-tab tap
