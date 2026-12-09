@@ -89,6 +89,14 @@ def _price(engine, s: SymbolCfg) -> float | None:
         return engine.last_prices.get(s.key)
 
 
+def _who(reason: str) -> str:
+    """Who placed a trade: you (Trade tab), the coach (Trade tab, on autopilot) or the strategy."""
+    from .coach import COACH_TAG
+    if not reason.startswith(QUICK):
+        return "strategy"
+    return "coach" if COACH_TAG in reason[:24] else "you"
+
+
 def _order_view(o: dict | None, side: str) -> dict | None:
     if not o or not o.get("manual"):
         return {"side": side, "bot": True, "limit": o["limit"], "qty": o["qty"]} if o else None
@@ -116,17 +124,20 @@ def board(engine, key: str | None = None) -> dict:
         px = price or pos.avg_price
         position = {"qty": pos.qty, "avg": pos.avg_price, "value_usd": pos.qty * px,
                     "pnl_usd": pos.qty * (px - pos.avg_price), "pnl_pct": (px / pos.avg_price - 1) * 100,
-                    "stop": pos.stop, "target": pos.target, "manual": engine.is_manual(s.key)}
+                    "stop": pos.stop, "target": pos.target, "manual": engine.is_manual(s.key),
+                    "who": (engine.store.get(f"coach:open:{s.key}") or {}).get("who")
+                    or ("you" if engine.is_manual(s.key) else "strategy")}
     orders = [o for o in (_order_view(engine.pending_order(s.key), "buy"),
                           _order_view(engine.pending_sell(s.key), "sell")) if o]
     fills = []
+    keys = {c.key for c in cs}
     for t in engine.store.trades(300):
-        if (t.get("reason") or "").startswith(QUICK):
+        if t.get("key") in keys or (t.get("reason") or "").startswith(QUICK):
             fx_t = (t["value_krw"] / (t["qty"] * t["price"])) if t["qty"] and t["price"] else fx
             fills.append({"ts": t["ts"], "symbol": t["symbol"], "side": t["side"], "qty": t["qty"],
                           "price": t["price"], "usd": t["qty"] * t["price"], "fee_usd": t["fee_krw"] / fx_t,
                           "pnl_usd": None if t["pnl_krw"] is None else t["pnl_krw"] / fx_t, "mode": t["mode"],
-                          "reason": t["reason"]})
+                          "reason": t["reason"], "who": _who(t.get("reason") or "")})
             if len(fills) >= 12:
                 break
     held = {p.key for p in engine.store.positions()}
@@ -144,7 +155,7 @@ def board(engine, key: str | None = None) -> dict:
 
 
 def buy(engine, key: str, usd: float, kind: str = "market", limit: float | None = None,
-        stop_pct: float = DEFAULT_STOP_PCT, take_pct: float = 0.0) -> dict:
+        stop_pct: float = DEFAULT_STOP_PCT, take_pct: float = 0.0, reason: str | None = None) -> dict:
     _guard(engine)
     s = _sym(engine, key)
     if not (0.5 <= stop_pct <= 50):
@@ -167,7 +178,7 @@ def buy(engine, key: str, usd: float, kind: str = "market", limit: float | None 
         pos = engine.store.position(s.key)
         if engine.pending_order(s.key):
             raise QuickTradeError(f"a limit buy for {s.symbol} is already waiting: cancel it first")
-        reason = f"{QUICK}: {kind} buy ${usd:,.2f}"
+        reason = reason or f"{QUICK}: {kind} buy ${usd:,.2f}"
         if kind == "limit":
             if not limit or limit <= 0:
                 raise QuickTradeError("enter a limit price")
@@ -206,7 +217,8 @@ def buy(engine, key: str, usd: float, kind: str = "market", limit: float | None 
         return {"ok": True, "message": f"Bought {fill.qty:g} {s.symbol} at {_fmt(fill.price)}"}
 
 
-def sell(engine, key: str, pct: float, kind: str = "market", limit: float | None = None) -> dict:
+def sell(engine, key: str, pct: float, kind: str = "market", limit: float | None = None,
+         reason: str | None = None) -> dict:
     _guard(engine)
     s = _sym(engine, key)
     if not (0 < pct <= 100):
@@ -224,7 +236,7 @@ def sell(engine, key: str, pct: float, kind: str = "market", limit: float | None
             qty = pos.qty   # don't leave dust that is too small to ever sell
         if qty <= 0 or (qty < pos.qty and qty * price * fx < engine.cfg.risk.min_order_krw):
             raise QuickTradeError(f"the smallest order is ${engine.cfg.risk.min_order_krw / fx:,.2f}")
-        reason = f"{QUICK}: {kind} sell {pct:g}%"
+        reason = reason or f"{QUICK}: {kind} sell {pct:g}%"
         if kind == "limit":
             if not limit or limit <= 0:
                 raise QuickTradeError("enter a limit price")

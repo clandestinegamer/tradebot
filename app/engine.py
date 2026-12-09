@@ -279,6 +279,11 @@ class Engine:
                     log.error(traceback.format_exc())
                     if self.cfg.alerts.errors:
                         self.notify(f"⚠️ {s.symbol}: {type(e).__name__}: {e}", key=f"err:{s.key}")
+            try:   # trade coach autopilot (off unless switched on per coin on the Trade tab; paper only)
+                from . import coach
+                coach.autopilot(self)
+            except Exception as e:
+                log.warning("trade coach failed: %s", e)
             try:
                 self._etrade_reminder()
             except Exception as e:
@@ -549,6 +554,8 @@ class Engine:
             expected_price=price, slippage_pct=slip, fx_usdkrw=self._usdkrw(), opened_at=opened)
         self.store.add_signal(s.key, "BUY", reason, "executed (limit order, maker fee)" if maker else "executed",
                               snapshot)
+        from . import coach   # trade coach notebook: the setup this buy was made in (never raises)
+        coach.on_entry(self, s, fill.price, reason, manual)
         how = " · limit order (maker fee)" if maker else ""
         self.store.event(f"BUY {s.symbol} {fill.qty:g} @ {_fmt(fill.price)}{how}")
         if self.cfg.alerts.trades:
@@ -862,6 +869,8 @@ class Engine:
             ai_decision=None, ai_reason=None, mode=self.ex.mode, order_id=fill.order_id,
             expected_price=price, slippage_pct=(1 - fill.price / price) * 100, fx_usdkrw=self._usdkrw(),
             cost_basis_krw=cost_basis, opened_at=pos.opened_at)
+        from . import coach
+        coach.on_exit(self, s.key, pnl, cost_basis + buy_fee, remaining <= 1e-9, reason)
         self.store.event(f"SELL {s.symbol} {fill.qty:g} @ {_fmt(fill.price)} — P&L ₩{pnl:,.0f} ({reason})")
         if self.cfg.alerts.trades:
             self.notify(f"{'✅' if pnl > 0 else '🔴'} SELL {s.symbol} {fill.qty:g} @ {_fmt(fill.price)}\n"

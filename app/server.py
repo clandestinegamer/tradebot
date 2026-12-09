@@ -84,6 +84,12 @@ class KillBody(BaseModel):
     confirm: str
 
 
+class CoachAutoBody(BaseModel):
+    key: str
+    on: bool = False
+    preset: int = 25                  # % of cash per coach buy
+
+
 class QuickBody(BaseModel):
     key: str
     side: str = "buy"                 # buy | sell
@@ -561,6 +567,26 @@ def build_app(cfg: Config | None = None, engine: Engine | None = None, run_loop:
         except qt.QuickTradeError as ex:
             raise HTTPException(400, str(ex))
         return {**r, "board": qt.board(engine, body.key)}
+
+    # ── trade coach (Trade tab): app/coach.py. Studies trades, learns setups, can trade a coin on paper ──
+    @app.get("/api/coach", dependencies=[Depends(auth)])
+    def coach_view(key: str = ""):
+        from .coach import view
+        return view(engine, key or None)
+
+    @app.post("/api/coach/auto", dependencies=[Depends(auth)])
+    def coach_auto(body: CoachAutoBody):
+        from . import coach
+        try:
+            coach.set_auto(engine, body.key, body.on, body.preset)
+        except ValueError as ex:
+            raise HTTPException(400, str(ex))
+        return coach.view(engine, body.key)
+
+    @app.post("/api/coach/run", dependencies=[Depends(auth)])
+    def coach_run():
+        from . import coach
+        return {"started": coach.start(engine), "running": coach.running()}
 
     @app.get("/api/lab", dependencies=[Depends(auth)])
     def lab_view():

@@ -240,7 +240,27 @@
   .qt-in input::-webkit-outer-spin-button,.qt-in input::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
   .qt-in input{-moz-appearance:textfield;appearance:textfield} #qtAmt{padding-right:96px}
   /* phones: the ticket sits right under the price, like an exchange app; wide screens: chart left, ticket right */
-  @media (max-width:979px){ #t-trade .col{display:contents} .qt-hero{order:1} .qt-ticket{order:2} #qtPos{order:3} #qtOrdersCard{order:4} #qtFillsCard{order:5} }
+  .cc-hero{border-color:#2b3a4f}
+  .cc-tags{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0 2px}
+  .cc-tags span{font-size:12px;padding:3px 9px;border-radius:99px;background:#161d27;border:1px solid var(--line);color:var(--txt)}
+  .cc-verdict{font-size:14.5px;font-weight:650;margin:10px 0 4px;padding:10px 12px;border-radius:10px;line-height:1.4}
+  .cc-verdict.go{background:#12301c;color:var(--up)} .cc-verdict.no{background:#2a1c1d;color:#ffa198} .cc-verdict.wait{background:#132238;color:var(--acc)}
+  .cc-m{font-size:13px;padding:7px 0;border-top:1px solid var(--line);line-height:1.45}
+  .cc-m:first-child{border-top:0}
+  .cc-auto{margin-top:12px;padding:12px;border-radius:12px;background:#0b1017;border:1px solid var(--line)}
+  .cc-auto .switch{padding:0;font-weight:650}
+  .cc-pre{display:flex;gap:6px;margin-top:8px;align-items:center;font-size:12.5px;color:var(--mut)}
+  .cc-pre button{padding:5px 10px;font-size:12.5px;background:#0b1017} .cc-pre button.on{border-color:var(--acc);color:var(--acc)}
+  .cc-row{display:grid;grid-template-columns:1fr auto auto;gap:2px 12px;align-items:baseline;padding:8px 0;border-top:1px solid var(--line);font-size:13.5px}
+  .cc-row:first-of-type{border-top:0}
+  .cc-row .sub{grid-column:1/4;font-size:12px;color:var(--mut)}
+  .cc-row b{font-variant-numeric:tabular-nums}
+  .cc-pass{font-size:11px;font-weight:750;padding:1px 7px;border-radius:99px;background:#21262d;color:var(--mut)} .cc-pass.ok{background:#1a3a24;color:var(--up)}
+  .cc-rec{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:6px 0 12px}
+  .cc-rec div{background:#0b1017;border:1px solid var(--line);border-radius:10px;padding:8px 10px;font-size:12px;color:var(--mut)}
+  .cc-rec b{display:block;font-size:15px;color:var(--txt);font-variant-numeric:tabular-nums}
+  .tag.who{background:#21262d;color:var(--mut)} .tag.who.bot{background:#2a1f4a;color:#b392f0}
+  @media (max-width:979px){ #t-trade .col{display:contents} .qt-hero{order:1} #qtCoach{order:2} .qt-ticket{order:3} #qtPos{order:4} #qtOrdersCard{order:5} #qtFillsCard{order:6} #qtLearn{order:7} }
   @media (max-width:420px){ nav button{font-size:11.5px;padding:14px 0} }
   @media (min-width:980px){ #t-trade .cols{grid-template-columns:minmax(0,7fr) minmax(0,5fr)} .qt-px{font-size:48px} #qtChart{height:220px} }
 </style>
@@ -344,6 +364,7 @@
         <div class="qt-chg"><span id="qtChg">—</span> <span class="mut" style="font-weight:500" id="qtSpan"></span></div>
         <svg id="qtChart" viewBox="0 0 600 120" preserveAspectRatio="none"></svg>
       </div>
+      <div class="card cc-hero" id="qtCoach"><h2><span>🤖 Trade coach</span><span class="mut" id="ccSub">studying…</span></h2><div id="ccBody"><div class="empty">Loading the coach…</div></div></div>
       <div class="card qt-pos" id="qtPos" style="display:none"></div>
       <div class="card" id="qtOrdersCard" style="display:none"><h2><span>Open orders</span><span class="mut" id="qtOrdersN"></span></h2><div id="qtOrders"></div></div>
     </div><div class="col">
@@ -368,7 +389,8 @@
         <button class="qt-go buy" id="qtGo" onclick="qtSubmit()">Buy</button>
         <div class="qt-msg" id="qtMsg"></div>
       </div>
-      <div class="card" id="qtFillsCard"><h2><span>Your quick trades</span><span class="mut">after fees</span></h2><div id="qtFills"></div></div>
+      <div class="card" id="qtFillsCard"><h2><span>Recent trades</span><span class="mut">you and the bot · after fees</span></h2><div id="qtFills"></div></div>
+      <div class="card" id="qtLearn"><h2><span>What the bot learned</span><button class="small" id="ccRerun" onclick="ccRun()">Study again</button></h2><div id="ccLearn"><div class="empty">Studying…</div></div></div>
     </div></div>
   </section>
 
@@ -890,7 +912,7 @@ function qtShow(b) {
   // position, with one-tap close
   const p = b.position;
   $('qtPos').style.display = p ? '' : 'none';
-  if (p) $('qtPos').innerHTML = `<h2><span>Your ${esc(b.base)}</span><span class="mut">${p.manual ? 'bought here' : 'bought by the bot'}</span></h2>
+  if (p) $('qtPos').innerHTML = `<h2><span>Your ${esc(b.base)}</span><span class="mut">${p.who === 'coach' ? 'bought by the coach here' : p.manual ? 'bought here' : 'bought by the strategy'}</span></h2>
     <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px"><div class="big">${usd(p.value_usd)}</div><div class="${cls(p.pnl_usd)}" style="font-weight:700;font-variant-numeric:tabular-nums">${usd(p.pnl_usd, true)} · ${pct(p.pnl_pct)}</div></div>
     <div class="row"><span>Holding <b>${qtQty(p.qty)} ${esc(b.base)}</b></span><span>Avg buy <b>${qtPx(p.avg)}</b></span><span>Stop <b>${qtPx(p.stop)}</b></span>${p.target > 0 ? `<span>Target <b>${qtPx(p.target)}</b></span>` : ''}</div>
     <div class="sub mut" style="font-size:12px;margin-top:6px">Before the sell fee. Profit shows after both fees once it's sold.</div>
@@ -902,10 +924,11 @@ function qtShow(b) {
     ${o.bot ? '<span class="mut" style="font-size:12px;font-weight:500">the bot\'s order</span>' : `<button class="small" onclick="qtCancel('${o.side}')">Cancel</button>`}</div>
     <div class="sub">${o.bot ? 'Limit order the strategy placed' : 'Limit order · waits ' + (o.expires_in_min >= 60 ? Math.round(o.expires_in_min / 60) + ' h' : o.expires_in_min + ' min') + ' more, then cancels'}</div></div>`).join('');
   // recent quick trades
-  $('qtFills').innerHTML = b.fills.length ? b.fills.map(f => `<div class="qt-fill"><span class="tag ${f.side}">${f.side}</span><span>${qtQty(f.qty)} ${esc(f.symbol.split('-')[0])} @ ${qtPx(f.price)}</span>
+  $('qtFills').innerHTML = b.fills.length ? b.fills.map(f => `<div class="qt-fill"><span class="tag ${f.side}">${f.side}</span><span><span class="tag who${f.who === 'you' ? '' : ' bot'}">${CC_WHO[f.who] || 'Bot'}</span>${qtQty(f.qty)} ${esc(f.symbol.split('-')[0])} @ ${qtPx(f.price)}</span>
     <b class="${f.pnl_usd == null ? '' : cls(f.pnl_usd)}" style="font-variant-numeric:tabular-nums">${f.pnl_usd == null ? usd(f.usd) : usd(f.pnl_usd, true)}</b>
     <span class="sub">${when(f.ts)} · fee ${usd(f.fee_usd)}${f.pnl_usd == null ? '' : ' · profit after both fees'}${f.mode === 'paper' ? ' · paper' : ''}</span></div>`).join('')
     : '<div class="empty">Nothing yet. Pick an amount and tap Buy.</div>';
+  if (switched || !CC.ts || Date.now() - CC.ts > 30000) renderCoach().catch(() => {});
   if (switched) { $('qtAmt').value = ''; QT.preset = null; if (QT.type === 'limit') qtLimitDefault(); }
   if (QT.preset != null) qtSetPreset(QT.preset, true);
   qtTicket();
@@ -997,6 +1020,66 @@ async function qtCancel(side) {
   catch (e) { $('qtMsg').textContent = '⚠ ' + e.message; $('qtMsg').className = 'qt-msg err'; }
 }
 setInterval(() => { if (SID && $('app').style.display !== 'none' && document.querySelector('nav button.on').dataset.t === 'trade' && !document.hidden) renderQuick().catch(() => {}); }, 3000);
+
+// ── Trade coach (Trade tab): /api/coach, app/coach.py. Studies setups, learns what paid after fees, can trade on paper. ──
+const CC = {ts: 0, v: null, busy: false, style: null};
+const CC_WHO = {you: 'You', coach: 'Coach', strategy: 'Bot'};
+const ccWr = s => s && s.n ? `${s.win_rate}% win` : 'no trades';
+function ccPlain(v) {   // the coin's chart right now, in words
+  const n = v.now || {};
+  if (!n.ready) return '<div class="mut" style="font-size:13px">' + esc(n.error || 'Waiting for a week of hourly candles.') + '</div>';
+  const chips = n.tags.map(t => `<span>${esc((CC.v.tags[t] || t).split(' (')[0])}</span>`);
+  chips.push(`<span>RSI ${n.rsi}</span>`, `<span>${n.chg24 >= 0 ? '+' : ''}${n.chg24}% in 24 h</span>`, `<span>${Math.round(n.range_pos)}% up its 7-day range</span>`);
+  return `<div class="cc-tags">${chips.join('')}</div>`;
+}
+async function renderCoach() {
+  if (!QT.key) return;
+  const v = await api('/api/coach?key=' + encodeURIComponent(QT.key));
+  CC.v = v; CC.ts = Date.now();
+  const st = v.study, c = v.coin, be = st ? st.break_even_win_rate : null, base = esc((c && c.symbol || '').split('-')[0]);
+  $('ccSub').textContent = v.running ? 'studying…' : st ? 'paper · learned from ' + (st.coins || []).length + ' coins' : '';
+  if (c) {
+    const ms = c.matches.map(m => `<div class="cc-m"><b>${esc(m.label)}</b> <span class="cc-pass${m.passes && !m.vetoed ? ' ok' : ''}">${m.vetoed ? 'your trades vetoed it' : m.passes ? 'learned · ' + esc(v.styles[m.style].label) : 'not learned'}</span><br>
+      <span class="mut">${Object.entries(m.styles || {}).map(([k, x]) => `${esc(v.styles[k].label)}: <b style="color:var(--txt)">${x.n ? x.win_rate + '% win' : '—'}</b>${x.n ? ` (needs ${st.styles[k].break_even_win_rate}%), <span class="${cls(x.avg_pct)}">${pct(x.avg_pct)}</span> a trade after fees` : ''}`).join(' · ')}</span></div>`).join('');
+    const a = c.auto, last = c.last;
+    const auto = v.mode !== 'paper' ? '<div class="cc-auto mut" style="font-size:13px">The coach only trades the paper account. It is off in live mode.</div>' :
+      `<div class="cc-auto"><label class="switch"><span>Let the coach trade ${base} here</span><input type="checkbox" ${a.on ? 'checked' : ''} onchange="ccAuto(this.checked)"></label>
+      <div class="cc-pre">Each buy uses ${v.rules.presets.map(p => `<button class="${a.preset === p ? 'on' : ''}" onclick="ccAuto(${a.on}, ${p})">${p}%</button>`).join('')} of cash</div>
+      <div class="sub mut" style="font-size:12px;margin-top:8px;line-height:1.45">Checks once an hour. Buys at market only when a <b>learned</b> setup shows, trades it the way that paid (${Object.values(v.styles).map(x => esc(x.label) + ' ' + x.take_pct + '% / ' + x.stop_pct + '%').join(', ')}: target / stop), and sells at the time limit if neither is hit. Its trades show up here and you can close them any time.${st && !st.learned.length ? ' <b style="color:var(--warn)">No setup has paid after fees yet, so switched on it would sit out.</b>' : ''}</div>
+      ${last ? `<div class="sub" style="font-size:12px;margin-top:6px">Last check ${when(new Date(last.ts * 1000).toISOString())}: ${esc(last.did)}, ${esc(last.why)}</div>` : ''}</div>`;
+    $('ccBody').innerHTML = `<div class="mut" style="font-size:13px">What ${base}'s hourly chart looks like now</div>${ccPlain(c)}
+      <div class="cc-verdict ${c.tone}">${esc(c.verdict)}</div>${ms}${auto}`;
+  } else $('ccBody').innerHTML = '<div class="empty">Pick a coin.</div>';
+  ccLearn(v);
+}
+function ccLearn(v) {
+  const st = v.study, r = v.records;
+  $('ccRerun').disabled = v.running;
+  const rec = ['you', 'strategy', 'coach'].map(w => { const x = r.by_who[w] || {n: 0};
+    return `<div>${{you: 'Your trades', strategy: 'Bot strategy', coach: 'Coach'}[w]}<b class="${cls(x.usd)}">${x.n ? usd(x.usd, true) : '—'}</b>${x.n ? x.n + ' closed · ' + x.win_rate + '% won' : 'none closed yet'}</div>`; }).join('');
+  if (!st || !st.setups) { $('ccLearn').innerHTML = `<div class="cc-rec">${rec}</div><div class="empty">${v.running ? 'Replaying six months of hourly candles…' : (st && st.error) || 'No study yet.'}</div>`; return; }
+  const sty = CC.style || 'flip', S = st.styles[sty], bw = st.best_win_rate;
+  const rows = st.setups.filter(s => s.style === sty).sort((a, b) => (b.passes - a.passes) || ((b.check.avg_pct ?? -99) - (a.check.avg_pct ?? -99)));
+  const mine = r.by_setup || {};
+  $('ccLearn').innerHTML = `<div class="cc-rec">${rec}</div>
+    <div style="font-size:13.5px;line-height:1.5;margin-bottom:8px">Replayed <b>${st.coins.length} coins</b> hour by hour (${esc(st.from)} to ${esc(st.to)}), buying ${new Set(st.setups.map(s => s.setup)).size} setups and selling each one ${Object.keys(st.styles).length} ways, with a ${st.fee_pct}% fee each way. Learned on the months before ${esc(st.split)}, then checked on the months after, which it hadn't seen.
+    <b>${st.learned.length ? st.learned.length + ' combination' + (st.learned.length > 1 ? 's' : '') + ' paid after fees in both.' : 'Nothing paid after fees in both.'}</b></div>
+    ${bw ? `<div class="cc-verdict ${bw.avg_pct > 0 ? 'go' : 'no'}" style="font-size:13.5px;font-weight:550">90% goal: the highest win rate found was <b>${bw.win_rate}%</b> (${esc(bw.label)}, ${esc(st.styles[bw.style].label)}, ${bw.n} trades), and it made <b>${pct(bw.avg_pct)}</b> a trade after fees. A win here means profit after both fees.</div>` : ''}
+    <div class="cc-pre" style="margin:10px 0 4px">${Object.entries(st.styles).map(([k, x]) => `<button class="${k === sty ? 'on' : ''}" onclick="CC.style='${k}';ccLearn(CC.v)">${esc(x.label)}</button>`).join('')}</div>
+    <div class="sub mut" style="font-size:12.5px;margin-bottom:4px">${esc(S.label)}: ${esc(S.blurb)}. Sells after ${S.max_hold_h / 24} days if neither is hit. Needs <b style="color:var(--txt)">${S.break_even_win_rate}%</b> wins to break even.</div>
+    ${rows.map(s => `<div class="cc-row"><span>${esc(s.label)} <span class="cc-pass${s.passes ? ' ok' : ''}">${s.passes ? 'learned' : s.setup === 'any' ? 'baseline' : '✗'}</span></span>
+      <b class="${cls(s.check.avg_pct)}">${s.check.n ? pct(s.check.avg_pct) : '—'}</b><b>${s.check.n ? s.check.win_rate + '%' : '—'}</b>
+      <span class="sub">Before: ${s.learn.n} trades, ${ccWr(s.learn)}, ${pct(s.learn.avg_pct)} avg · after: ${s.check.n} trades. ${esc(s.why)}${mine[s.setup] ? ` Real trades in this setup: ${mine[s.setup].all.n}, ${usd(mine[s.setup].all.usd, true)}.` : ''}</span></div>`).join('')}
+    <div class="sub mut" style="font-size:12px;margin-top:8px">Columns: average per trade after fees, and win rate, on the unseen months. Your own Trade-tab trades are saved with their setup; once ${v.rules.veto_n}+ trades on a setup lose money, the coach stops trading it.</div>`;
+}
+async function ccAuto(on, preset) {
+  if (CC.busy) return; CC.busy = true;
+  const a = CC.v && CC.v.coin ? CC.v.coin.auto : {preset: 25};
+  try { await post('/api/coach/auto', {key: QT.key, on, preset: preset || a.preset}); await renderCoach(); }
+  catch (e) { $('qtMsg').textContent = '⚠ ' + e.message; $('qtMsg').className = 'qt-msg err'; }
+  finally { CC.busy = false; }
+}
+async function ccRun() { try { await post('/api/coach/run', {}); CC.ts = 0; setTimeout(() => renderCoach().catch(() => {}), 1500); } catch (e) {} }
 
 // ── Strategy showdown (Lab tab + Overview nudge): /api/lab, app/lab.py ──
 const LB_COL = {confluence: '#58a6ff', trend_rsi: '#d2a8ff', auto: '#f0883e', dip_buy: '#39c5cf', vol_breakout: '#f778ba'};
