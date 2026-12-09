@@ -1,0 +1,138 @@
+"""Quick trade (Trade tab): one-tap paper buys and sells through the engine's own order ledger."""
+import time
+
+import pytest
+
+from app import quicktrade as qt
+from app.models import Signal
+from tests.test_maker import make
+
+
+def setup(price=100.0):
+    eng, sym, data = make()
+    data.px = price
+    return eng, sym, data
+
+
+def test_market_buy_opens_a_manual_position_with_a_stop():
+    eng, sym, _ = setup()
+    cash0 = eng.ex.cash_krw()
+    r = qt.buy(eng, sym.key, 2_500_000)
+    assert r["ok"]
+    pos = eng.store.position(sym.key)
+    assert pos and pos.qty > 0 and eng.is_manual(sym.key)
+    assert abs(pos.stop - (pos.avg_price - 5.0)) < 1e-6 and pos.target == 0   # 5% of the $100 quote
+    assert 0 <= cash0 - eng.ex.cash_krw() <= 2_500_000 + 1e-6
+    t = eng.store.trades()[0]
+    assert t["reason"].startswith("Quick trade") and t["mode"] == "paper"
+
+
+def test_buy_all_cash_fits_fees_and_take_profit_is_set():
+    eng, sym, _ = setup()
+    qt.buy(eng, sym.key, eng.ex.cash_krw(), stop_pct=3, take_pct=10)
+    pos = eng.store.position(sym.key)
+    assert pos and eng.ex.cash_krw() >= 0
+    assert abs(pos.target - (pos.avg_price + 10.0)) < 1e-6 and abs(pos.stop - (pos.avg_price - 3.0)) < 1e-6
+
+
+def test_buy_more_adds_to_the_position():
+    eng, sym, _ = setup()
+    qt.buy(eng, sym.key, 1_000_000)
+    q1 = eng.store.position(sym.key).qty
+    qt.buy(eng, sym.key, 1_000_000)
+    assert eng.store.position(sym.key).qty > q1 * 1.9
+    assert (eng.store.get(f"pos_extra:{sym.key}") or {}).get("adds") == 0
+
+
+def test_strategy_sell_signal_leaves_a_quick_trade_position_alone_but_the_stop_still_sells():
+    eng, sym, data = setup()
+    qt.buy(eng, sym.key, 1_000_000)
+    eng.strategies[sym.key].evaluate = lambda *a, **k: Signal("SELL", "trend faded")
+    eng._process(sym)
+    assert eng.store.position(sym.key) is not None
+    data.px = 90.0                                   # below the 5% stop
+    eng.store.set(f"last_bar:{sym.key}", None)
+    eng._process(sym)
+    assert eng.store.position(sym.key) is None
+    assert "stop" in eng.store.trades()[0]["reason"]
+
+
+def test_sell_half_then_the_rest():
+    eng, sym, _ = setup()
+    qt.buy(eng, sym.key, 2_000_000)
+    q = eng.store.position(sym.key).qty
+    qt.sell(eng, sym.key, 50)
+    assert abs(eng.store.position(sym.key).qty - q / 2) < 1e-6
+    qt.sell(eng, sym.key, 100)
+    assert eng.store.position(sym.key) is None
+    sells = [t for t in eng.store.trades() if t["side"] == "SELL"]
+    assert len(sells) == 2 and all(t["pnl_krw"] is not None for t in sells)
+
+
+def test_limit_buy_rests_then_fills_below_the_limit():
+    eng, sym, _ = setup()
+    with pytest.raises(qt.QuickTradeError):
+        qt.buy(eng, sym.key, 1_000_000, "limit", 101.0)    # above the price: use market
+    qt.buy(eng, sym.key, 1_000_000, "limit", 98.0)
+    o = eng.pending_order(sym.key)
+    assert o["manual"] and o["expires"] - time.time() > 23 * 3600
+    assert eng._check_maker(sym, 99.0, 1.0) is True
+    eng._check_maker(sym, 97.5, 1.0)
+    pos = eng.store.position(sym.key)
+    assert pos and pos.avg_price == 98.0 and eng.is_manual(sym.key)
+    assert abs(pos.stop - 98.0 * 0.95) < 1e-6
+
+
+def test_pause_keeps_a_quick_limit_buy_but_cancel_and_kill_remove_it():
+    eng, sym, data = setup()
+    qt.buy(eng, sym.key, 1_000_000, "limit", 98.0)
+    eng.set_paused(True)
+    eng._process(sym)
+    assert eng.pending_order(sym.key)
+    qt.cancel(eng, sym.key, "buy")
+    assert eng.pending_order(sym.key) is None
+    qt.buy(eng, sym.key, 1_000_000, "limit", 98.0)
+    eng.kill()
+    assert eng.pending_order(sym.key) is None
+    with pytest.raises(qt.QuickTradeError):
+        qt.buy(eng, sym.key, 1_000_000)                     # killed until Resume
+
+
+def test_limit_sell_fills_above_or_expires_without_a_market_sell():
+    eng, sym, data = setup()
+    qt.buy(eng, sym.key, 1_000_000)
+    qt.sell(eng, sym.key, 100, "limit", 105.0)
+    o = eng.pending_sell(sym.key)
+    assert o["manual"]
+    o["expires"] = time.time() - 1
+    eng.store.set(f"maker_sell:{sym.key}", o)
+    eng._check_maker_sell(sym, eng.store.position(sym.key), 101.0, 1.0)
+    assert eng.pending_sell(sym.key) is None and eng.store.position(sym.key) is not None
+    qt.sell(eng, sym.key, 100, "limit", 105.0)
+    eng._check_maker_sell(sym, eng.store.position(sym.key), 106.0, 1.0)
+    assert eng.store.position(sym.key) is None
+    assert eng.store.trades()[0]["price"] == 105.0
+
+
+def test_refused_in_live_mode_and_for_bad_input():
+    eng, sym, _ = setup()
+    with pytest.raises(qt.QuickTradeError):
+        qt.buy(eng, sym.key, 100)                           # under the minimum order
+    with pytest.raises(qt.QuickTradeError):
+        qt.buy(eng, sym.key, 1e12)                          # more than the cash
+    with pytest.raises(qt.QuickTradeError):
+        qt.sell(eng, sym.key, 50)                           # nothing held
+    eng.ex.mode = "live"
+    with pytest.raises(qt.QuickTradeError, match="paper"):
+        qt.buy(eng, sym.key, 1_000_000)
+
+
+def test_board_lists_coin_position_orders_and_fills():
+    eng, sym, _ = setup()
+    qt.buy(eng, sym.key, 1_000_000)
+    qt.sell(eng, sym.key, 100, "limit", 110.0)
+    b = qt.board(eng, sym.key)
+    assert b["enabled"] and b["key"] == sym.key and b["price"] == 100.0
+    assert b["position"]["manual"] and b["orders"][0]["side"] == "sell"
+    assert b["fills"] and b["fills"][0]["side"] == "BUY"
+    assert b["fees"]["taker_pct"] > b["fees"]["maker_pct"] > 0

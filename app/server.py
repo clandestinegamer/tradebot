@@ -84,6 +84,22 @@ class KillBody(BaseModel):
     confirm: str
 
 
+class QuickBody(BaseModel):
+    key: str
+    side: str = "buy"                 # buy | sell
+    type: str = "market"              # market | limit
+    usd: float = 0.0                  # buys: dollars to spend
+    pct: float = 100.0                # sells: share of the position
+    limit: float | None = None
+    stop_pct: float = 5.0             # buys: stop-loss below the fill
+    take_pct: float = 0.0             # buys: take-profit above the fill (0 = off)
+
+
+class QuickCancelBody(BaseModel):
+    key: str
+    side: str
+
+
 class ApproveBody(BaseModel):
     commit: str
 
@@ -516,6 +532,35 @@ def build_app(cfg: Config | None = None, engine: Engine | None = None, run_loop:
     def radar_view():
         from .radar import radar
         return radar(engine)
+
+    # ── quick trade (Trade tab): app/quicktrade.py, paper account only ──
+    @app.get("/api/quick", dependencies=[Depends(auth)])
+    def quick_view(key: str = ""):
+        from .quicktrade import board
+        return board(engine, key or None)
+
+    @app.post("/api/quick/order", dependencies=[Depends(auth)])
+    def quick_order(body: QuickBody):
+        from . import quicktrade as qt
+        try:
+            if body.side == "buy":
+                r = qt.buy(engine, body.key, body.usd, body.type, body.limit, body.stop_pct, body.take_pct)
+            elif body.side == "sell":
+                r = qt.sell(engine, body.key, body.pct, body.type, body.limit)
+            else:
+                raise qt.QuickTradeError("side must be buy or sell")
+        except qt.QuickTradeError as ex:
+            raise HTTPException(400, str(ex))
+        return {**r, "board": qt.board(engine, body.key)}
+
+    @app.post("/api/quick/cancel", dependencies=[Depends(auth)])
+    def quick_cancel(body: QuickCancelBody):
+        from . import quicktrade as qt
+        try:
+            r = qt.cancel(engine, body.key, body.side)
+        except qt.QuickTradeError as ex:
+            raise HTTPException(400, str(ex))
+        return {**r, "board": qt.board(engine, body.key)}
 
     @app.get("/api/lab", dependencies=[Depends(auth)])
     def lab_view():

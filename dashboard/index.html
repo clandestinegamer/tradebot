@@ -196,6 +196,53 @@
   .lb-nudge::after{content:'›';margin-left:auto;color:var(--mut);font-size:24px}
   @media (min-width:760px){ .lb-list{grid-template-columns:1fr 1fr} .lb-head{font-size:28px} #lbPlot{height:340px} }
   @media (min-width:980px){ .lb-list{grid-template-columns:1fr 1fr 1fr} }
+  /* Quick trade (Trade tab): exchange-app style one-tap buy / sell, paper account only. app/quicktrade.py */
+  .qt-coins{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;margin:0 -2px;padding:2px}
+  .qt-coins::-webkit-scrollbar{display:none}
+  .qt-coin{flex:none;min-width:96px;text-align:left;padding:9px 12px;border-radius:12px;background:var(--card);border:1px solid var(--line)}
+  .qt-coin b{display:block;font-size:14px} .qt-coin span{font-size:12px;color:var(--mut);font-weight:500;font-variant-numeric:tabular-nums}
+  .qt-coin.on{border-color:var(--acc);background:#132238} .qt-coin.held b::after{content:' ●';color:#b392f0;font-size:9px;vertical-align:2px}
+  .qt-hero{padding:16px 16px 10px;border-color:#2b3a4f;background:linear-gradient(180deg,#121a24,#0f141b)}
+  .qt-pair{display:flex;align-items:center;gap:8px;font-size:15px;font-weight:700}
+  .qt-paper{font-size:10.5px;font-weight:750;letter-spacing:.06em;padding:2px 8px;border-radius:99px;border:1px solid var(--acc);color:var(--acc);margin-left:auto}
+  .qt-paper.off{border-color:var(--dn);color:var(--dn)}
+  .qt-px{font-size:40px;font-weight:760;letter-spacing:-.02em;font-variant-numeric:tabular-nums;line-height:1.1;margin-top:6px;transition:color .4s}
+  .qt-px.tick-up{color:var(--up)} .qt-px.tick-dn{color:var(--dn)}
+  .qt-chg{font-size:14px;font-weight:600;font-variant-numeric:tabular-nums}
+  #qtChart{width:100%;height:120px;display:block;margin-top:10px;overflow:visible}
+  .qt-ticket{padding:14px}
+  .qt-side{display:grid;grid-template-columns:1fr 1fr;background:#0b1017;border:1px solid var(--line);border-radius:12px;padding:3px;gap:3px}
+  .qt-side button{border:0;background:none;color:var(--mut);padding:10px;font-size:15px;border-radius:9px}
+  .qt-side button.on.buy{background:var(--up);color:#04140a} .qt-side button.on.sell{background:var(--dn);color:#fff}
+  .qt-type{display:flex;gap:16px;margin:12px 2px 4px;font-size:14px;font-weight:650}
+  .qt-type button{background:none;border:0;padding:4px 0;color:var(--mut);border-radius:0;border-bottom:2px solid transparent}
+  .qt-type button.on{color:var(--txt);border-bottom-color:var(--acc)}
+  .qt-lbl{display:flex;justify-content:space-between;font-size:12.5px;color:var(--mut);margin-top:10px}
+  .qt-in{position:relative} .qt-in input{font-size:18px;font-weight:650;padding:12px 56px 12px 12px;font-variant-numeric:tabular-nums;margin:4px 0 0}
+  .qt-in i{position:absolute;right:12px;top:50%;transform:translateY(-38%);font-style:normal;color:var(--mut);font-size:13px;font-weight:650}
+  .qt-pre{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:8px}
+  .qt-pre button{padding:8px 0;font-size:13px;background:#0b1017}
+  .qt-pre button.on{border-color:var(--acc);color:var(--acc)}
+  .qt-est{font-size:12.5px;color:var(--mut);margin-top:10px;line-height:1.5}
+  .qt-est b{color:var(--txt);font-weight:600}
+  .qt-go{width:100%;margin-top:12px;padding:15px;font-size:17px;font-weight:750;border:0;border-radius:12px}
+  .qt-go.buy{background:var(--up);color:#04140a} .qt-go.sell{background:var(--dn);color:#fff}
+  .qt-go:disabled{opacity:.45;cursor:not-allowed}
+  .qt-msg{font-size:13.5px;margin-top:8px;min-height:18px}
+  .qt-risk{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:4px}
+  .qt-risk input{font-size:14px;padding:9px 30px 9px 10px}
+  .qt-pos .big{font-size:24px}
+  .qt-close{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px}
+  .qt-close button{padding:11px}
+  .qt-fill{display:grid;grid-template-columns:auto 1fr auto;gap:2px 10px;align-items:baseline;padding:9px 0;border-top:1px solid var(--line);font-size:13.5px}
+  .qt-fill:first-child{border-top:0;padding-top:0}
+  .qt-fill .sub{grid-column:2/4;font-size:12px;color:var(--mut)}
+  .qt-in input::-webkit-outer-spin-button,.qt-in input::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
+  .qt-in input{-moz-appearance:textfield;appearance:textfield} #qtAmt{padding-right:96px}
+  /* phones: the ticket sits right under the price, like an exchange app; wide screens: chart left, ticket right */
+  @media (max-width:979px){ #t-trade .col{display:contents} .qt-hero{order:1} .qt-ticket{order:2} #qtPos{order:3} #qtOrdersCard{order:4} #qtFillsCard{order:5} }
+  @media (max-width:420px){ nav button{font-size:11.5px;padding:14px 0} }
+  @media (min-width:980px){ #t-trade .cols{grid-template-columns:minmax(0,7fr) minmax(0,5fr)} .qt-px{font-size:48px} #qtChart{height:220px} }
 </style>
 </head>
 <body>
@@ -283,6 +330,45 @@
     <div class="card"><h2><span>Market conditions</span><span id="wknd"></span></h2><div id="conds"></div></div>
     <div class="card" id="ltCard" style="display:none"><h2><span>Long-term holdings</span></h2><div id="lt"></div></div>
     <div class="card"><h2><span>Watchlist</span><span id="regime"></span></h2><div id="watch"></div></div>
+    </div></div>
+  </section>
+
+  <!-- TRADE: buy / sell a coin yourself in one or two taps, like an exchange app. Paper account only.
+       Orders go through the bot's own order ledger, so they show up in the journal and scoreboard. app/quicktrade.py -->
+  <section class="tab" id="t-trade">
+    <div class="qt-coins" id="qtCoins"></div>
+    <div class="cols"><div class="col">
+      <div class="card qt-hero">
+        <div class="qt-pair"><span id="qtPair">—</span><span class="mut" style="font-weight:500;font-size:13px">Coinbase</span><span class="qt-paper" id="qtPaper">PAPER MONEY</span></div>
+        <div class="qt-px" id="qtPx">—</div>
+        <div class="qt-chg"><span id="qtChg">—</span> <span class="mut" style="font-weight:500" id="qtSpan"></span></div>
+        <svg id="qtChart" viewBox="0 0 600 120" preserveAspectRatio="none"></svg>
+      </div>
+      <div class="card qt-pos" id="qtPos" style="display:none"></div>
+      <div class="card" id="qtOrdersCard" style="display:none"><h2><span>Open orders</span><span class="mut" id="qtOrdersN"></span></h2><div id="qtOrders"></div></div>
+    </div><div class="col">
+      <div class="card qt-ticket">
+        <div class="qt-side"><button class="buy on" id="qtBuyTab" onclick="qtSide('buy')">Buy</button><button class="sell" id="qtSellTab" onclick="qtSide('sell')">Sell</button></div>
+        <div class="qt-type"><button class="on" data-k="market" onclick="qtType('market')">Market</button><button data-k="limit" onclick="qtType('limit')">Limit</button></div>
+        <div id="qtLimitBox" style="display:none">
+          <div class="qt-lbl"><span id="qtLimitLbl">Limit price</span><span id="qtLimitHint"></span></div>
+          <div class="qt-in"><input id="qtLimit" type="number" inputmode="decimal" step="any" oninput="qtEst()"><i>USD</i></div>
+        </div>
+        <div class="qt-lbl"><span id="qtAmtLbl">Amount</span><span id="qtAvail"></span></div>
+        <div class="qt-in"><input id="qtAmt" type="number" inputmode="decimal" step="any" placeholder="0" oninput="QT.preset=null;qtEst()"><i id="qtUnit">USD</i></div>
+        <div class="qt-pre" id="qtPre"></div>
+        <details id="qtRiskBox" style="margin-top:8px"><summary class="mut" style="font-size:13px" id="qtRiskSum">Stop-loss 5% · take-profit off</summary>
+          <div class="qt-risk">
+            <div><div class="qt-lbl" style="margin-top:6px"><span>Stop-loss below buy</span></div><div class="qt-in"><input id="qtStop" type="number" min="0.5" max="50" step="0.5" value="5" oninput="qtEst()"><i>%</i></div></div>
+            <div><div class="qt-lbl" style="margin-top:6px"><span>Take-profit above buy</span></div><div class="qt-in"><input id="qtTake" type="number" min="0" max="500" step="0.5" value="0" placeholder="off" oninput="qtEst()"><i>%</i></div></div>
+          </div>
+          <div class="sub mut" style="font-size:12px;margin-top:6px">The bot's real-time stop watcher sells at these levels. Its strategy won't sell a coin you bought here; you decide.</div>
+        </details>
+        <div class="qt-est" id="qtEst"></div>
+        <button class="qt-go buy" id="qtGo" onclick="qtSubmit()">Buy</button>
+        <div class="qt-msg" id="qtMsg"></div>
+      </div>
+      <div class="card" id="qtFillsCard"><h2><span>Your quick trades</span><span class="mut">after fees</span></h2><div id="qtFills"></div></div>
     </div></div>
   </section>
 
@@ -433,7 +519,7 @@
   </section>
 </main>
 <nav>
-  <button class="on" data-t="home">Overview</button><button data-t="trades">Journal</button>
+  <button class="on" data-t="home">Overview</button><button data-t="trade">Trade</button><button data-t="trades">Journal</button>
   <button data-t="signals">Radar</button><button data-t="lab">Lab</button><button data-t="insights">Insights</button><button data-t="settings">Settings</button>
 </nav>
 </div>
@@ -771,10 +857,146 @@ async function load(tabChanged) {
           <div class="sub">${esc(x.reason)}</div><div class="sub"><b>${esc(x.outcome)}</b></div></div>`; }).join('') : '<div class="empty">No signals yet. Rules only fire on real setups — this can take hours or days.</div>';
     }
     if (tab === 'lab') await renderLab();
+    if (tab === 'trade') await renderQuick();
     if (tab === 'insights') await renderInsights();
     if (tab === 'settings' && tabChanged) await renderSettings();
   } catch (e) { if (e.message !== 'auth') $('lastErr').textContent = '⚠ ' + e.message; }
 }
+
+// ── Quick trade (Trade tab): /api/quick, app/quicktrade.py. Paper account only. ──
+const QT = {key: null, side: 'buy', type: 'market', preset: null, b: null, lastPx: null, busy: false};
+const qtPx = v => v == null ? '—' : '$' + (+v).toLocaleString('en-US', {minimumFractionDigits: v >= 1 ? 2 : 4, maximumFractionDigits: v >= 1 ? 2 : 6});
+const qtQty = v => (+v).toLocaleString('en-US', {maximumFractionDigits: 8});
+async function renderQuick() {
+  const b = await api('/api/quick' + (QT.key ? '?key=' + encodeURIComponent(QT.key) : ''));
+  qtShow(b);
+}
+function qtShow(b) {
+  QT.b = b;
+  if (!b.coins || !b.coins.length) { $('qtCoins').innerHTML = '<div class="empty">Add a coin to the watchlist (Settings) to trade it here.</div>'; return; }
+  const switched = QT.key !== b.key; QT.key = b.key;
+  $('qtCoins').innerHTML = b.coins.map(c => `<button class="qt-coin${c.key === b.key ? ' on' : ''}${c.held ? ' held' : ''}" onclick="qtPick('${esc(c.key)}')"><b>${esc(c.symbol.split('-')[0])}</b><span>${c.key === b.key ? qtPx(b.price) : qtPx(c.price)}</span></button>`).join('');
+  $('qtPair').textContent = b.base + ' / USD';
+  $('qtPaper').textContent = b.enabled ? 'PAPER MONEY' : 'LIVE · LOCKED'; $('qtPaper').className = 'qt-paper' + (b.enabled ? '' : ' off');
+  const px = $('qtPx');
+  px.textContent = qtPx(b.price);
+  if (!switched && QT.lastPx != null && b.price != null && b.price !== QT.lastPx) {
+    px.classList.remove('tick-up', 'tick-dn'); void px.offsetWidth; px.classList.add(b.price > QT.lastPx ? 'tick-up' : 'tick-dn');
+    setTimeout(() => px.classList.remove('tick-up', 'tick-dn'), 900);
+  }
+  QT.lastPx = b.price;
+  $('qtChg').textContent = pct(b.chart.chg24); $('qtChg').className = cls(b.chart.chg24); $('qtSpan').textContent = b.chart.chg24 == null ? '' : b.chart.span;
+  qtChart(b);
+  // position, with one-tap close
+  const p = b.position;
+  $('qtPos').style.display = p ? '' : 'none';
+  if (p) $('qtPos').innerHTML = `<h2><span>Your ${esc(b.base)}</span><span class="mut">${p.manual ? 'bought here' : 'bought by the bot'}</span></h2>
+    <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px"><div class="big">${usd(p.value_usd)}</div><div class="${cls(p.pnl_usd)}" style="font-weight:700;font-variant-numeric:tabular-nums">${usd(p.pnl_usd, true)} · ${pct(p.pnl_pct)}</div></div>
+    <div class="row"><span>Holding <b>${qtQty(p.qty)} ${esc(b.base)}</b></span><span>Avg buy <b>${qtPx(p.avg)}</b></span><span>Stop <b>${qtPx(p.stop)}</b></span>${p.target > 0 ? `<span>Target <b>${qtPx(p.target)}</b></span>` : ''}</div>
+    <div class="sub mut" style="font-size:12px;margin-top:6px">Before the sell fee. Profit shows after both fees once it's sold.</div>
+    <div class="qt-close"><button onclick="qtClose(50)" ${b.enabled ? '' : 'disabled'}>Sell half</button><button class="danger" onclick="qtClose(100)" ${b.enabled ? '' : 'disabled'}>Close all at market</button></div>`;
+  // open orders
+  $('qtOrdersCard').style.display = b.orders.length ? '' : 'none';
+  $('qtOrdersN').textContent = b.orders.length || '';
+  $('qtOrders').innerHTML = b.orders.map(o => `<div class="item"><div class="top"><span><span class="tag ${o.side === 'buy' ? 'BUY' : 'SELL'}">${o.side === 'buy' ? 'BUY' : 'SELL'}</span>${qtQty(o.qty)} ${esc(b.base)} at ${qtPx(o.limit)}</span>
+    ${o.bot ? '<span class="mut" style="font-size:12px;font-weight:500">the bot\'s order</span>' : `<button class="small" onclick="qtCancel('${o.side}')">Cancel</button>`}</div>
+    <div class="sub">${o.bot ? 'Limit order the strategy placed' : 'Limit order · waits ' + (o.expires_in_min >= 60 ? Math.round(o.expires_in_min / 60) + ' h' : o.expires_in_min + ' min') + ' more, then cancels'}</div></div>`).join('');
+  // recent quick trades
+  $('qtFills').innerHTML = b.fills.length ? b.fills.map(f => `<div class="qt-fill"><span class="tag ${f.side}">${f.side}</span><span>${qtQty(f.qty)} ${esc(f.symbol.split('-')[0])} @ ${qtPx(f.price)}</span>
+    <b class="${f.pnl_usd == null ? '' : cls(f.pnl_usd)}" style="font-variant-numeric:tabular-nums">${f.pnl_usd == null ? usd(f.usd) : usd(f.pnl_usd, true)}</b>
+    <span class="sub">${when(f.ts)} · fee ${usd(f.fee_usd)}${f.pnl_usd == null ? '' : ' · profit after both fees'}${f.mode === 'paper' ? ' · paper' : ''}</span></div>`).join('')
+    : '<div class="empty">Nothing yet. Pick an amount and tap Buy.</div>';
+  if (switched) { $('qtAmt').value = ''; QT.preset = null; if (QT.type === 'limit') qtLimitDefault(); }
+  if (QT.preset != null) qtSetPreset(QT.preset, true);
+  qtTicket();
+}
+function qtChart(b) {
+  const svg = $('qtChart'), v = b.chart.closes || [];
+  if (v.length < 2) { svg.innerHTML = '<text x="0" y="60" fill="#8b949e" font-size="12">chart loading…</text>'; return; }
+  const W = 600, H = 120, lo = Math.min(...v), hi = Math.max(...v), sp = (hi - lo) || 1;
+  const X = i => (i / (v.length - 1) * W).toFixed(1), Y = x => (H - 6 - (x - lo) / sp * (H - 14)).toFixed(1);
+  const up = v[v.length - 1] >= v[0], c = up ? '#3fb950' : '#f85149', pts = v.map((x, i) => X(i) + ',' + Y(x)).join(' ');
+  const p = b.position, lines = [];
+  if (p) for (const [lv, col, t] of [[p.avg, '#58a6ff', 'avg'], [p.stop, '#d29922', 'stop']]) if (lv >= lo && lv <= hi) lines.push(`<line x1="0" x2="${W}" y1="${Y(lv)}" y2="${Y(lv)}" stroke="${col}" stroke-dasharray="4 4" stroke-width="1" vector-effect="non-scaling-stroke"/>`);
+  svg.innerHTML = `<defs><linearGradient id="qtG" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${c}" stop-opacity=".28"/><stop offset="1" stop-color="${c}" stop-opacity="0"/></linearGradient></defs>
+    <polygon points="0,${H} ${pts} ${W},${H}" fill="url(#qtG)"/>${lines.join('')}<polyline points="${pts}" fill="none" stroke="${c}" stroke-width="2" vector-effect="non-scaling-stroke"/>
+    <circle cx="${X(v.length - 1)}" cy="${Y(v[v.length - 1])}" r="3.5" fill="${c}"/>`;
+}
+function qtPick(k) { QT.key = k; QT.lastPx = null; renderQuick().catch(e => $('qtMsg').textContent = '⚠ ' + e.message); }
+function qtSide(sd) { QT.side = sd; QT.preset = null; $('qtAmt').value = ''; if (QT.type === 'limit') qtLimitDefault(); qtTicket(); }
+function qtType(t) { QT.type = t; document.querySelectorAll('.qt-type button').forEach(x => x.classList.toggle('on', x.dataset.k === t)); if (t === 'limit') qtLimitDefault(); qtTicket(); }
+function qtLimitDefault() { const b = QT.b; if (b && b.price) $('qtLimit').value = (+(b.price * (QT.side === 'buy' ? 0.99 : 1.01)).toPrecision(6)); }
+function qtSetPreset(p, quiet) {
+  const b = QT.b; if (!b) return; QT.preset = p;
+  if (QT.side === 'buy') $('qtAmt').value = Math.floor(b.cash_usd * p / 100 * 100) / 100;
+  else $('qtAmt').value = p;
+  if (!quiet) qtTicket();
+}
+function qtTicket() {
+  const b = QT.b; if (!b) return;
+  const buy = QT.side === 'buy', base = esc(b.base || '');
+  $('qtBuyTab').classList.toggle('on', buy); $('qtSellTab').classList.toggle('on', !buy);
+  $('qtLimitBox').style.display = QT.type === 'limit' ? '' : 'none';
+  $('qtLimitHint').textContent = QT.type === 'limit' ? (buy ? 'fills if the price drops below this' : 'fills if the price rises above this') : '';
+  $('qtAmtLbl').textContent = buy ? 'Spend' : 'Sell';
+  $('qtUnit').textContent = buy ? 'USD' : '% of ' + (b.base || '');
+  $('qtAvail').innerHTML = buy ? `Cash <b style="color:var(--txt)">${usd(b.cash_usd)}</b>` : `Holding <b style="color:var(--txt)">${b.position ? qtQty(b.position.qty) + ' ' + base : '0'}</b>`;
+  $('qtPre').innerHTML = b.presets.map(p => `<button class="${QT.preset === p ? 'on' : ''}" onclick="qtSetPreset(${p})">${p === 100 ? 'Max' : p + '%'}</button>`).join('');
+  $('qtRiskBox').style.display = buy ? '' : 'none';
+  const go = $('qtGo'); go.className = 'qt-go ' + QT.side;
+  go.textContent = (buy ? 'Buy ' : 'Sell ') + (b.base || '') + (QT.type === 'limit' ? ' · limit' : '');
+  qtEst();
+}
+function qtEst() {
+  const b = QT.b; if (!b) return;
+  const buy = QT.side === 'buy', amt = parseFloat($('qtAmt').value) || 0, lim = parseFloat($('qtLimit').value) || 0;
+  const px = QT.type === 'limit' && lim ? lim : b.price;
+  const fee = (QT.type === 'limit' && b.fees.maker_pct != null ? b.fees.maker_pct : b.fees.taker_pct) / 100;
+  const stop = parseFloat($('qtStop').value) || 5, take = parseFloat($('qtTake').value) || 0;
+  $('qtRiskSum').textContent = `Stop-loss ${stop}% · take-profit ${take > 0 ? take + '%' : 'off'}`;
+  let msg = '', ok = b.enabled && !b.killed && !!px;
+  if (buy) {
+    const qty = amt && px ? amt / (px * (1 + fee)) : 0, f = amt * fee / (1 + fee);
+    // both fees (buy now + sell later at the market fee) are what the price must climb to cover
+    const be = ((1 + fee) * (1 + b.fees.taker_pct / 100) - 1) * 100;
+    if (amt) msg = `You get about <b>${qtQty(+qty.toPrecision(6))} ${esc(b.base)}</b> · fee <b>${usd(f)}</b> (${(fee * 100).toFixed(2)}%)<br>To break even after buying and selling, the price must rise <b>${be.toFixed(1)}%</b> to <b>${qtPx(px * (1 + be / 100))}</b>.`
+      + (amt * 1 < b.min_usd ? `<br><span class="dn">The smallest order is ${usd(b.min_usd)}.</span>` : '')
+      + (amt > b.cash_usd + 0.005 ? `<br><span class="dn">More than your ${usd(b.cash_usd)} cash.</span>` : '');
+    else msg = `Fee ${(fee * 100).toFixed(2)}% each way${b.fees.maker_pct != null ? ` (limit orders pay ${b.fees.maker_pct.toFixed(2)}%)` : ''}.`;
+    ok = ok && amt >= b.min_usd && amt <= b.cash_usd + 0.005;
+  } else {
+    const p = b.position;
+    if (!p) { msg = `You don't hold any ${esc(b.base)} yet.`; ok = false; }
+    else if (amt) { const q = p.qty * Math.min(amt, 100) / 100, gross = q * px, f = gross * fee;
+      msg = `Selling <b>${qtQty(+q.toPrecision(6))} ${esc(b.base)}</b> ≈ <b>${usd(gross - f)}</b> after a <b>${usd(f)}</b> fee`;
+      ok = ok && amt > 0 && amt <= 100; }
+    else { msg = 'Pick how much to sell.'; ok = false; }
+  }
+  if (!b.enabled) msg = 'Quick trade places paper orders only. Real-money manual orders are switched off.';
+  else if (b.killed) msg = 'The kill switch was used. Press Resume on the Overview to trade again.';
+  $('qtEst').innerHTML = msg;
+  $('qtGo').disabled = !ok || QT.busy || (QT.type === 'limit' && !lim);
+}
+async function qtSubmit() {
+  const b = QT.b; if (!b || QT.busy) return;
+  QT.busy = true; qtEst(); $('qtMsg').textContent = ''; $('qtMsg').className = 'qt-msg';
+  const amt = parseFloat($('qtAmt').value) || 0;
+  const body = {key: b.key, side: QT.side, type: QT.type, limit: QT.type === 'limit' ? parseFloat($('qtLimit').value) : null};
+  if (QT.side === 'buy') Object.assign(body, {usd: QT.preset === 100 ? b.cash_usd : amt, stop_pct: parseFloat($('qtStop').value) || 5, take_pct: parseFloat($('qtTake').value) || 0});
+  else body.pct = amt;
+  try { const r = await post('/api/quick/order', body); $('qtMsg').textContent = '✓ ' + r.message; $('qtMsg').className = 'qt-msg ok'; $('qtAmt').value = ''; QT.preset = null; qtShow(r.board); }
+  catch (e) { $('qtMsg').textContent = '⚠ ' + e.message; $('qtMsg').className = 'qt-msg err'; }
+  finally { QT.busy = false; qtEst(); }
+}
+async function qtClose(p) {
+  try { const r = await post('/api/quick/order', {key: QT.key, side: 'sell', type: 'market', pct: p}); $('qtMsg').textContent = '✓ ' + r.message; $('qtMsg').className = 'qt-msg ok'; qtShow(r.board); }
+  catch (e) { $('qtMsg').textContent = '⚠ ' + e.message; $('qtMsg').className = 'qt-msg err'; }
+}
+async function qtCancel(side) {
+  try { const r = await post('/api/quick/cancel', {key: QT.key, side}); $('qtMsg').textContent = '✓ ' + r.message; $('qtMsg').className = 'qt-msg ok'; qtShow(r.board); }
+  catch (e) { $('qtMsg').textContent = '⚠ ' + e.message; $('qtMsg').className = 'qt-msg err'; }
+}
+setInterval(() => { if (SID && $('app').style.display !== 'none' && document.querySelector('nav button.on').dataset.t === 'trade' && !document.hidden) renderQuick().catch(() => {}); }, 3000);
 
 // ── Strategy showdown (Lab tab + Overview nudge): /api/lab, app/lab.py ──
 const LB_COL = {confluence: '#58a6ff', trend_rsi: '#d2a8ff', auto: '#f0883e', dip_buy: '#39c5cf', vol_breakout: '#f778ba'};
