@@ -197,8 +197,8 @@ def test_keeps_learning_new_exit_plans_each_round_and_retests_the_best():
     explored = coach.merge_round({}, res, now=1.0)
     assert set(first[:5]) <= set(explored) and "flip" in explored and "swing" in explored
     second = coach.next_plans(explored)
-    assert not (set(second[coach.RETEST:]) & set(explored))          # new plans after the re-tests
-    assert set(second[:coach.RETEST]) <= set(explored)               # best so far re-tested on new candles
+    assert set(second[:5]) == set(first[:5])                          # best so far re-tested on new candles
+    assert not (set(second[5:]) & set(explored))                      # then plans never tried
     board = coach.leaderboard(explored, 0.012)
     assert board["plans_tried"] == len(explored) and board["best_any"]["win"] > 0
     assert board["best_paying"] is None and board["reached"] is False   # noise doesn't pay after fees
@@ -222,7 +222,9 @@ def test_compute_round_saves_progress(monkeypatch):
     assert r1["round"] == 1 and r2["round"] == 2 and "grid" not in r2
     prog = eng.store.get(coach.PROGRESS)
     assert len(prog) == 2 and prog[1]["plans"] > prog[0]["plans"]
-    assert r2["board"]["plans_tried"] == len(eng.store.get(coach.EXPLORED))
+    explored = eng.store.get(coach.EXPLORED)
+    assert r2["board"]["plans_tried"] == len({p.removesuffix(coach.TIMED) for p in explored})
+    assert "swing@t" in explored                       # every plan is also studied with the timed entry
 
 
 def test_autopilot_can_use_a_learned_grid_plan(monkeypatch):
@@ -237,3 +239,91 @@ def test_autopilot_can_use_a_learned_grid_plan(monkeypatch):
     pos = eng.store.position(sym.key)
     assert abs(pos.avg_price - pos.stop - 20.0) < 1e-6 and abs(pos.target - pos.avg_price - 8.0) < 1e-6
     assert eng.store.get(f"coach:open:{sym.key}")["style"] == "g8-20-336"
+
+
+def test_timed_entry_saves_the_buy_fee_and_can_miss():
+    c = [100.0] * 30
+    df = candles(c, 0.002)
+    df.loc[df.index[1], "low"] = 99.5            # the hour after the signal dips 0.5%: the 0.3% limit fills
+    m = np.array([True] + [False] * 29)
+    (_, mkt), = coach.simulate(df, m, 0.012, max_hold=5)
+    (_, tmd), = coach.simulate(df, m, 0.012, max_hold=5, timed=True, buy_fee=0.006)
+    assert tmd > mkt + 0.8                        # 0.3% better price + 0.6% lower buy fee
+    df.loc[df.index[1], "low"] = 99.9             # no dip: the timed entry misses the trade
+    assert coach.simulate(df, m, 0.012, max_hold=5, timed=True, buy_fee=0.006) == []
+    assert coach.break_even_win_rate(0.012, 5, 10, 0.006) < coach.break_even_win_rate(0.012, 5, 10)
+    assert coach.break_even_win_rate(0.012, 5, 1) is None        # a 1% target can't beat 2.4% of fees
+
+
+def _timed_learned(eng, sid="up", style="swing@t"):
+    s = {"n": 40, "wins": 25, "win_rate": 62.5, "avg_pct": 1.0, "total_pct": 40.0}
+    eng.store.set(coach.KEY, {"epoch": time.time(), "learned": [f"{sid}:{style}"], "setups": [
+        {"id": f"{sid}:{style}", "setup": sid, "style": style, "passes": True, "check": s, "all": s, "learn": s}]})
+
+
+def test_timed_entry_arms_then_buys_on_a_dip_with_a_maker_limit(monkeypatch):
+    eng, sym, data = make()
+    data.px = 100.0
+    monkeypatch.setattr(coach, "start", lambda *a, **k: False)
+    coach.set_auto(eng, sym.key, True, 25, timed=True)
+    _timed_learned(eng)
+    monkeypatch.setattr(coach, "setup_now", lambda e, s, *a: {"ready": True, "tags": ["up"], "setups": ["up"],
+                                                             "price": 100.0})
+    coach.autopilot(eng)                                     # hourly: arms, doesn't buy
+    assert eng.store.position(sym.key) is None and eng.pending_order(sym.key) is None
+    assert eng.store.get(f"coach:armed:{sym.key}")["style"] == "swing@t"
+    monkeypatch.setattr(coach, "short_dip", lambda df: (False, "no dip yet"))
+    coach.fast_tick(eng)                                     # 45 s later: no dip, no order
+    assert eng.pending_order(sym.key) is None
+    monkeypatch.setattr(coach, "short_dip", lambda df: (True, "price under its 15-minute average"))
+    coach.fast_tick(eng)                                     # dip: post-only limit just under the price
+    o = eng.pending_order(sym.key)
+    assert o and abs(o["limit"] - 99.9) < 1e-9 and o["manual"] and "(bot)" in o["reason"]
+    eng._check_maker(sym, 99.8, 1.0)                         # trades through it: filled at the maker fee
+    pos = eng.store.position(sym.key)
+    assert pos and pos.avg_price == 99.9
+    t = eng.store.trades()[0]
+    assert abs(t["fee_krw"] - t["value_krw"] * 0.006) < 1e-6
+    assert abs(pos.avg_price - pos.stop - 99.9 * 0.05) < 1e-6 and abs(pos.target - 99.9 * 1.10) < 1e-6
+    coach.fast_tick(eng)
+    assert eng.store.get(f"coach:armed:{sym.key}") is None
+    assert eng.store.get(f"coach:open:{sym.key}")["style"] == "swing@t"
+
+
+def test_timed_entry_reprices_then_gives_up_after_an_hour(monkeypatch):
+    eng, sym, data = make()
+    data.px = 100.0
+    monkeypatch.setattr(coach, "start", lambda *a, **k: False)
+    coach.set_auto(eng, sym.key, True, 25, timed=True)
+    _timed_learned(eng)
+    monkeypatch.setattr(coach, "setup_now", lambda e, s, *a: {"ready": True, "tags": ["up"], "setups": ["up"]})
+    monkeypatch.setattr(coach, "short_dip", lambda df: (True, "dip"))
+    coach.autopilot(eng)
+    coach.fast_tick(eng)
+    o = eng.pending_order(sym.key)
+    o["placed"] -= coach.REPRICE_MIN * 60 + 1
+    eng.store.set(f"maker:{sym.key}", o)
+    data.px = 101.0
+    coach.fast_tick(eng)                                     # stale: pulled and placed again under the new price
+    assert abs(eng.pending_order(sym.key)["limit"] - 101.0 * 0.999) < 1e-9
+    arm = eng.store.get(f"coach:armed:{sym.key}")
+    arm["until"] = time.time() - 1
+    eng.store.set(f"coach:armed:{sym.key}", arm)
+    coach.fast_tick(eng)                                     # the hour is up: cancelled, signal skipped
+    assert eng.pending_order(sym.key) is None and eng.store.position(sym.key) is None
+    assert eng.store.get(f"coach:last:{sym.key}")["did"] == "missed"
+
+
+def test_market_mode_ignores_timed_plans_and_45s_loop_is_idle(monkeypatch):
+    eng, sym, data = make()
+    data.px = 100.0
+    monkeypatch.setattr(coach, "start", lambda *a, **k: False)
+    coach.set_auto(eng, sym.key, True, 25)
+    _timed_learned(eng)                                      # only the timed version passed
+    monkeypatch.setattr(coach, "setup_now", lambda e, s, *a: {"ready": True, "tags": ["up"], "setups": ["up"]})
+    coach.autopilot(eng)
+    assert eng.store.position(sym.key) is None and eng.store.get(f"coach:armed:{sym.key}") is None
+    called = []
+    monkeypatch.setattr(coach, "time_entry", lambda *a: called.append(a))
+    coach.fast_tick(eng)
+    assert called == []

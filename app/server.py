@@ -92,6 +92,7 @@ class CoachAutoBody(BaseModel):
     key: str
     on: bool = False
     preset: int = 25                  # % of cash per coach buy
+    timed: bool | None = None         # True = time entries: limit buy on a short dip, checked every 45 s
 
 
 class QuickBody(BaseModel):
@@ -174,12 +175,16 @@ def build_app(cfg: Config | None = None, engine: Engine | None = None, run_loop:
             store.event("two-step login is OFF — run `python -m app.security totp-setup` to turn it on", "warn")
         store.event(f"bot started ({cfg.trading_mode} mode, {cfg.data_source} data)")
         engine.notify(f"▶️ TradeBot started ({cfg.trading_mode} mode, {cfg.data_source} data)")
+        from .coach import FastLoop
+        coach_45s = FastLoop(engine)   # trade coach's 45-second entry timing; idle unless an entry is armed
         if run_loop:
             runner.start()
+            coach_45s.start()
             if watcher:
                 watcher.start()
         yield
         runner.stop()
+        coach_45s.stop()
         if watcher:
             watcher.stop()
 
@@ -585,7 +590,7 @@ def build_app(cfg: Config | None = None, engine: Engine | None = None, run_loop:
     def coach_auto(body: CoachAutoBody):
         from . import coach
         try:
-            coach.set_auto(engine, body.key, body.on, body.preset)
+            coach.set_auto(engine, body.key, body.on, body.preset, body.timed)
         except ValueError as ex:
             raise HTTPException(400, str(ex))
         return coach.view(engine, body.key)

@@ -27,6 +27,15 @@ Three parts:
    rate among combinations that pass the after-fee walk-forward test, next to the best win rate of any kind.
    The test is never loosened to get there.
 
+5. Timed entries (per coin, optional). Buying the moment an hourly candle closes means paying the market
+   (taker) fee at whatever price that candle ended on. With timed entries on, a learned buy signal only arms
+   the coin; a 45-second loop (FastLoop) then watches the 1-minute chart for up to an hour and, on a short dip,
+   places a post-only limit buy just under the price at the maker fee. Unfilled after 5 minutes it is pulled
+   and placed again on the next dip; no fill within the hour means the signal is skipped. Exits are the
+   learned plan's own (swing target and stop, held hours to days), never a 60-second timer. The study tests
+   every plan this way too ("<plan>@t": limit 0.3 % under the signal close, maker fee, filled only if the next
+   hour trades down to it), and timed entries only trade plans that passed that way.
+
 About win rate: the study shows each setup's win rate next to the break-even win rate its stop/target/fees
 need. A 90 % win rate is only possible with a target much closer than the stop, and then one stop wipes out
 many wins: what matters is profit after fees, so that's what a setup is judged on.
@@ -125,8 +134,23 @@ GRID = {_gid(tk, sp, h): {"label": f"+{tk:g}% / -{sp:g}% / {h // 24 if h >= 48 e
         for tk in GRID_TAKE for sp in GRID_STOP for h in GRID_HOLD}
 
 
+# Timed entries: every exit plan is also studied with the 45-second entry timing ("<plan>@t"): a maker limit buy
+# just under a short dip after the signal, instead of a market buy. Same exits, same after-fee test.
+TIMED = "@t"
+FAST_SECONDS = 45       # how often the coach checks coins it is timing an entry for
+DIP_PCT = 0.3           # study: the limit rests this far under the signal close for the next hour
+ARM_MIN = 60            # live: after a buy signal, the coach looks for a dip for up to 60 minutes…
+REPRICE_MIN = 5         # …a resting limit that hasn't filled in 5 minutes is pulled and placed again on the next dip
+LIMIT_UNDER = 0.1       # live: the limit goes 0.1% under the price at the dip (post-only, maker fee)
+
+
 def plan(pid: str | None) -> dict:
-    return STYLES.get(pid or "") or GRID.get(pid or "") or STYLES["swing"]
+    pid = pid or ""
+    base = pid[:-len(TIMED)] if pid.endswith(TIMED) else pid
+    p = STYLES.get(base) or GRID.get(base) or STYLES["swing"]
+    if pid.endswith(TIMED):
+        return {**p, "label": p["label"] + " · timed entry", "timed": True, "base": base}
+    return {**p, "timed": False, "base": base}
 
 _lock = threading.Lock()
 _thread: threading.Thread | None = None
@@ -169,8 +193,12 @@ def describe(df: pd.DataFrame) -> dict:
             "range_pos": num(row["range_pos"]), "price": float(df["close"].iloc[-1])}
 
 
+def _at(s, interval: str):
+    return s if s.interval == interval else replace(s, interval=interval)
+
+
 def _hourly(s):
-    return s if s.interval == "60m" else replace(s, interval="60m")
+    return _at(s, "60m")
 
 
 def setup_now(engine, s) -> dict:
@@ -185,17 +213,32 @@ def setup_now(engine, s) -> dict:
 
 # ── replay ──────────────────────────────────────────────────────────
 def simulate(df: pd.DataFrame, mask: np.ndarray, fee: float, stop_pct: float = STOP_PCT,
-             take_pct: float = TAKE_PCT, max_hold: int = MAX_HOLD_H) -> list[tuple[int, float]]:
-    """Buy at the close of every bar where mask is true (one trade at a time). Returns (entry bar, net %)."""
+             take_pct: float = TAKE_PCT, max_hold: int = MAX_HOLD_H, timed: bool = False,
+             buy_fee: float | None = None, dip_pct: float | None = None) -> list[tuple[int, float]]:
+    """Buy at the close of every bar where mask is true (one trade at a time). Returns (entry bar, net %).
+
+    timed=True is the 45-second entry timing: instead of a market buy at the close, a limit buy rests dip_pct
+    under that close during the next hour (live, the coach places it on a short dip, checking every 45 s). It
+    pays buy_fee (the maker fee) and fills only if the next candle trades down to it; otherwise the setup is
+    missed. Sells still pay the full fee."""
     op, hi, lo, cl = (df[k].to_numpy(float) for k in ("open", "high", "low", "close"))
+    bfee = fee if buy_fee is None or not timed else buy_fee
+    dip = DIP_PCT if dip_pct is None else dip_pct
     out, i, n = [], 0, len(cl)
     while i < n - 1:
         if not mask[i]:
             i += 1
             continue
-        entry = cl[i] * (1 + fee)                  # paid incl. the buy fee
-        stop, take = cl[i] * (1 - stop_pct / 100), cl[i] * (1 + take_pct / 100) if take_pct > 0 else np.inf
-        j, exit_px = i + 1, None
+        start, px = i + 1, cl[i]
+        if timed:
+            limit = cl[i] * (1 - dip / 100)
+            if lo[i + 1] > limit:                  # no dip within the hour: missed
+                i += 1
+                continue
+            px, start = min(limit, op[i + 1]), i + 2   # filled during the next hour; exits checked after it
+        entry = px * (1 + bfee)                    # paid incl. the buy fee
+        stop, take = px * (1 - stop_pct / 100), px * (1 + take_pct / 100) if take_pct > 0 else np.inf
+        j, exit_px = start, None
         while j < n:
             if lo[j] <= stop:                      # both in one candle: assume the stop came first
                 exit_px = min(stop, op[j])           # a gap down fills below the stop
@@ -222,16 +265,26 @@ def _stats(pcts: list[float]) -> dict:
             "total_pct": round(float(np.sum(pcts)), 1) if n else 0.0}
 
 
-def break_even_win_rate(fee: float, stop_pct: float = STOP_PCT, take_pct: float = TAKE_PCT) -> float:
-    win = (1 + take_pct / 100) * (1 - fee) / (1 + fee) - 1
-    loss = (1 - stop_pct / 100) * (1 - fee) / (1 + fee) - 1
+def break_even_win_rate(fee: float, stop_pct: float = STOP_PCT, take_pct: float = TAKE_PCT,
+                        buy_fee: float | None = None) -> float | None:
+    """Share of trades that must hit the target to break even. None: the target is smaller than the two fees,
+    so even a trade that hits it loses money."""
+    bf = fee if buy_fee is None else buy_fee
+    win = (1 + take_pct / 100) * (1 - fee) / (1 + bf) - 1
+    loss = (1 - stop_pct / 100) * (1 - fee) / (1 + bf) - 1
+    if win <= 0:
+        return None
     return round(-loss / (win - loss) * 100, 1)
 
 
-def study_frames(frames: dict[str, pd.DataFrame], fee: float, extra: list[str] | None = None) -> dict:
+def study_frames(frames: dict[str, pd.DataFrame], fee: float, extra: list[str] | None = None,
+                 maker_fee: float | None = None) -> dict:
     """The walk-forward study on {symbol: hourly candles}: every setup × every named style, plus the grid exit
-    plans in extra (reported separately under "grid"). No engine, no network."""
-    plans = {**STYLES, **{g: GRID[g] for g in (extra or []) if g in GRID}}
+    plans in extra (reported separately under "grid"), each bought two ways: a market buy at the signal, and
+    (when maker_fee is given) the timed limit entry ("<plan>@t"). No engine, no network."""
+    base = {**STYLES, **{g: GRID[g] for g in (extra or []) if g.removesuffix(TIMED) in GRID
+                         for g in [g.removesuffix(TIMED)]}}
+    plans = {**base, **({p + TIMED: base[p] for p in base} if maker_fee is not None else {})}
     per = {(sid, st): {"learn": [], "check": [], "coins": {}} for sid, _, _ in SETUPS for st in plans}
     spans = []
     for sym, df in frames.items():
@@ -246,7 +299,8 @@ def study_frames(frames: dict[str, pd.DataFrame], fee: float, extra: list[str] |
             for t in need:
                 mask &= f[t].to_numpy(bool)
             for st, sc in plans.items():
-                trades = simulate(df, mask, fee, sc["stop_pct"], sc["take_pct"], sc["max_hold_h"])
+                trades = simulate(df, mask, fee, sc["stop_pct"], sc["take_pct"], sc["max_hold_h"],
+                                  timed=st.endswith(TIMED), buy_fee=maker_fee)
                 cell = per[(sid, st)]
                 cell["learn"] += [p for i, p in trades if i < cut]
                 cell["check"] += [p for i, p in trades if i >= cut]
@@ -270,10 +324,12 @@ def study_frames(frames: dict[str, pd.DataFrame], fee: float, extra: list[str] |
             why = "Lost money after fees."
         rows.append({"id": f"{sid}:{st}", "setup": sid, "style": st, "label": label, "tags": list(need),
                      "learn": learn, "check": check, "all": both, "passes": passes, "why": why,
-                     "coins": cell["coins"] if st in STYLES else {}})
-    grid = [r for r in rows if r["style"] not in STYLES]
-    rows = [r for r in rows if r["style"] in STYLES]
-    styles = {st: {**sc, "break_even_win_rate": break_even_win_rate(fee, sc["stop_pct"], sc["take_pct"])}
+                     "coins": cell["coins"] if st.removesuffix(TIMED) in STYLES else {}})
+    grid = [r for r in rows if r["style"].removesuffix(TIMED) not in STYLES]
+    rows = [r for r in rows if r["style"].removesuffix(TIMED) in STYLES]
+    styles = {st: {**sc, "break_even_win_rate": break_even_win_rate(fee, sc["stop_pct"], sc["take_pct"]),
+                   "break_even_timed": None if maker_fee is None else
+                   break_even_win_rate(fee, sc["stop_pct"], sc["take_pct"], maker_fee)}
               for st, sc in STYLES.items()}
     sized = [r for r in rows if r["all"]["n"] >= MIN_LEARN + MIN_CHECK]
     top = max(sized, key=lambda r: r["all"]["win_rate"] or 0, default=None)
@@ -281,6 +337,7 @@ def study_frames(frames: dict[str, pd.DataFrame], fee: float, extra: list[str] |
         "setups": rows, "learned": [r["id"] for r in rows + grid if r["passes"]], "styles": styles,
         "grid": grid, "grid_learned": [r for r in grid if r["passes"]],
         "fee_pct": round(fee * 100, 3), "break_even_win_rate": styles["swing"]["break_even_win_rate"],
+        "maker_fee_pct": None if maker_fee is None else round(maker_fee * 100, 3), "dip_pct": DIP_PCT,
         "best_win_rate": None if top is None else {"id": top["id"], "label": top["label"], "style": top["style"],
                                                     "win_rate": top["all"]["win_rate"], "avg_pct": top["all"]["avg_pct"],
                                                     "n": top["all"]["n"]},
@@ -292,10 +349,13 @@ def study_frames(frames: dict[str, pd.DataFrame], fee: float, extra: list[str] |
 
 def next_plans(explored: dict) -> list[str]:
     """This round's grid plans: the best so far (re-tested on fresh candles) plus ones never tried, oldest first."""
-    best = [pid for pid, _ in sorted(explored.items(), key=lambda kv: _plan_score(kv[1]), reverse=True)[:RETEST]]
-    fresh = [g for g in GRID if g not in explored]
+    best = [pid for pid, _ in sorted(explored.items(), key=lambda kv: _plan_score(kv[1]), reverse=True)
+            if pid.removesuffix(TIMED) in GRID]
+    best = list(dict.fromkeys(p.removesuffix(TIMED) for p in best))[:RETEST]
+    fresh = [g for g in GRID if g not in explored and g + TIMED not in explored]
     if len(fresh) < ROUND_PLANS:   # everything tried: re-test the ones checked longest ago
-        fresh += sorted((g for g in explored if g not in best), key=lambda g: explored[g].get("ts", 0))
+        fresh += sorted({g.removesuffix(TIMED) for g in explored if g.removesuffix(TIMED) in GRID} - set(best),
+                        key=lambda g: (explored.get(g) or explored.get(g + TIMED) or {}).get("ts", 0))
     return best + [g for g in fresh if g not in best][:ROUND_PLANS]
 
 
@@ -321,15 +381,17 @@ def merge_round(explored: dict, res: dict, now: float | None = None) -> dict:
     return out
 
 
-def leaderboard(explored: dict, fee: float) -> dict:
+def leaderboard(explored: dict, fee: float, maker_fee: float | None = None) -> dict:
     """Where the coach stands on the 90% goal, over every setup × exit plan it has tried."""
     cells = [{**c, "plan": pid} for pid, e in explored.items() for c in e.get("cells", [])]
     named = lambda c: {**c, "label": SETUP_LABEL.get(c["setup"], c["setup"]), "plan_label": plan(c["plan"])["label"],
-                       "break_even": break_even_win_rate(fee, plan(c["plan"])["stop_pct"], plan(c["plan"])["take_pct"])}
+                       "break_even": break_even_win_rate(fee, plan(c["plan"])["stop_pct"], plan(c["plan"])["take_pct"],
+                                                         maker_fee if plan(c["plan"])["timed"] else None)}
     by_win = sorted(cells, key=lambda c: c["win"], reverse=True)
     paying = [c for c in by_win if c["passes"]]
     return {
-        "goal": GOAL_WIN, "plans_tried": len(explored), "plans_total": len(GRID) + len(STYLES),
+        "goal": GOAL_WIN, "plans_tried": len({p.removesuffix(TIMED) for p in explored}),
+        "plans_total": len(GRID) + len(STYLES),
         "setups": len(SETUPS) - 1, "combos_tried": len(cells),
         "best_paying": named(paying[0]) if paying else None,
         "best_any": named(by_win[0]) if by_win else None,
@@ -340,22 +402,23 @@ def leaderboard(explored: dict, fee: float) -> dict:
 
 
 def compute(engine, bars: int = BARS) -> dict:
-    frames, errors, fee = {}, {}, None
+    frames, errors, fee, maker = {}, {}, None, None
     for s in engine.cfg.symbols:
         if not is_crypto(s.market):
             continue
         try:
             frames[s.symbol] = engine.history(_hourly(s), bars)
             fee = engine.cfg.fee_rate(s.market)
+            maker = engine.cfg.maker_fee_rate(s.market)
         except Exception as ex:
             errors[s.symbol] = str(ex)[:160]
     fee = fee if fee is not None else 0.012
     explored = engine.store.get(EXPLORED) or {}
-    res = study_frames(frames, fee, next_plans(explored))
+    res = study_frames(frames, fee, next_plans(explored), maker)
     if frames:
         explored = merge_round(explored, res)
         engine.store.set(EXPLORED, explored)
-    board = leaderboard(explored, fee)
+    board = leaderboard(explored, fee, maker)
     real = [t for t in (engine.store.get(LOG) or [])]
     rnd = len(engine.store.get(PROGRESS) or []) + 1
     point = {"ts": time.time(), "round": rnd, "best_paying": (board["best_paying"] or {}).get("win"),
@@ -411,9 +474,9 @@ def who_from(reason: str, manual: bool) -> str:
 
 
 def _style_of(reason: str) -> str | None:
-    for st, sc in {**STYLES, **GRID}.items():
-        if f"[{sc['label']}]" in (reason or ""):
-            return st
+    for pid in [p + TIMED for p in (*STYLES, *GRID)] + [*STYLES, *GRID]:
+        if f"[{plan(pid)['label']}]" in (reason or ""):
+            return pid
     return None
 
 
@@ -482,10 +545,10 @@ def vetoed(engine, sid: str) -> bool:
 
 # ── autopilot: the coach trades a coin through the Trade tab ─────────
 def auto_cfg(engine, key: str) -> dict:
-    return {"on": False, "preset": 25, **((engine.store.get(AUTO) or {}).get(key) or {})}
+    return {"on": False, "preset": 25, "timed": False, **((engine.store.get(AUTO) or {}).get(key) or {})}
 
 
-def set_auto(engine, key: str, on: bool, preset: int = 25) -> dict:
+def set_auto(engine, key: str, on: bool, preset: int = 25, timed: bool | None = None) -> dict:
     s = engine.cfg.symbol(key)
     if s is None or not is_crypto(s.market):
         raise ValueError("pick a coin from your watchlist")
@@ -494,16 +557,29 @@ def set_auto(engine, key: str, on: bool, preset: int = 25) -> dict:
     if preset not in PRESETS:
         raise ValueError(f"preset must be one of {PRESETS}")
     allc = engine.store.get(AUTO) or {}
-    allc[key] = {"on": bool(on), "preset": int(preset), "since": time.time() if on else None}
+    old = allc.get(key) or {}
+    timed = bool(old.get("timed")) if timed is None else bool(timed)
+    if timed and not getattr(engine.ex, "maker_supported", lambda _s: False)(s):
+        raise ValueError("timed entries need limit orders, which aren't set up for this exchange")
+    allc[key] = {"on": bool(on), "preset": int(preset), "timed": timed,
+                 "since": (old.get("since") if old.get("on") else time.time()) if on else None}
     engine.store.set(AUTO, allc)
-    engine.store.event(f"{s.symbol}: trade coach {'on' if on else 'off'}"
-                       + (f" ({preset}% of cash per buy, paper)" if on else ""))
+    if not (on and timed):
+        engine.store.set(f"coach:armed:{key}", None)
+    how = "timed limit entries, checked every 45 s" if timed else "market buys"
+    engine.store.event(f"{s.symbol}: trade coach {'on' if on else 'off'} ({how}"
+                       + (f", {preset}% of cash per buy, paper)" if on else ")"))
     return allc[key]
 
 
 def _holding_by_coach(engine, key: str) -> dict | None:
     o = engine.store.get(f"coach:open:{key}")
     return o if o and o.get("who") == "coach" else None
+
+
+def _coach_order(engine, key: str) -> dict | None:
+    o = engine.pending_order(key)
+    return o if o and o.get("manual") and COACH_TAG in (o.get("reason") or "")[:24] else None
 
 
 def autopilot(engine) -> None:
@@ -524,14 +600,18 @@ def autopilot(engine) -> None:
             engine.store.event(f"{s.symbol}: trade coach error: {ex}", "error")
 
 
+def _held(hours: float) -> str:
+    return f"{hours / 24:g} days" if hours >= 48 else f"{hours:g} h"
+
+
 def _auto_one(engine, s, ac: dict, qt) -> None:
     key = s.key
     pos = engine.store.position(key)
     mine = _holding_by_coach(engine, key)
     hold_h = plan((mine or {}).get("style"))["max_hold_h"]
     if pos and mine and time.time() - mine["opened"] >= hold_h * 3600 and engine.ex.mode == "paper":
-        qt.sell(engine, key, 100, reason=f"{qt.QUICK} {COACH_TAG}: held {hold_h // 24} days, time exit")
-        engine.store.set(f"coach:last:{key}", {"ts": time.time(), "did": "sold", "why": f"{hold_h // 24}-day time limit"})
+        qt.sell(engine, key, 100, reason=f"{qt.QUICK} {COACH_TAG}: held {_held(hold_h)}, time exit")
+        engine.store.set(f"coach:last:{key}", {"ts": time.time(), "did": "sold", "why": f"{_held(hold_h)} time limit"})
         return
     seen = setup_now(engine, s)
     bar = int(time.time() // 3600)
@@ -546,24 +626,30 @@ def _auto_one(engine, s, ac: dict, qt) -> None:
         return note("waiting", "the bot is paused")
     if pos or engine.pending_order(key):
         return note("holding" if mine else "waiting",
-                    "holding its trade" if mine else "you or the strategy already hold this coin")
+                    "holding its trade" if mine else "an order or position is already open on this coin")
     st = study(engine)
     if not st or "learned" not in st:
         return note("waiting", "still studying the chart history")
     if not seen.get("ready"):
         return note("waiting", seen.get("error") or "not enough candles yet")
+    timed = bool(ac.get("timed"))
     rows = {r["id"]: r for r in st["setups"] + st.get("grid_learned", [])}
     ok = sorted((r for r in rows.values() if r["setup"] in seen["setups"] and r["id"] in st.get("learned", [])
-                 and not vetoed(engine, r["setup"])),
+                 and r["style"].endswith(TIMED) == timed and not vetoed(engine, r["setup"])),
                 key=lambda r: r["check"]["avg_pct"], reverse=True)
     if not ok:
         shown = ", ".join(SETUP_LABEL[x] for x in seen["setups"]) or "no setup"
         return note("waited", f"saw {shown}; none has paid after fees")
+    best = ok[0]
+    sid, sc = best["setup"], plan(best["style"])
+    if timed:   # don't buy now: the 45-second check looks for a short dip in the next hour
+        engine.store.set(f"coach:armed:{key}", {"setup": sid, "style": best["style"], "since": time.time(),
+                                                "until": time.time() + ARM_MIN * 60, "price": seen.get("price")})
+        return note("armed", f"{SETUP_LABEL[sid]}: waiting up to {ARM_MIN} min for a short dip to buy with a "
+                             "limit order")
     fx = engine.data.fx(s) or 1.0
     cash = engine.ex.cash_krw(s.market) / fx
     usd = round(cash * ac.get("preset", 25) / 100, 2)
-    best = ok[0]
-    sid, sc = best["setup"], plan(best["style"])
     r = qt.buy(engine, key, usd, "market", None, sc["stop_pct"], sc["take_pct"],
                reason=f"{qt.QUICK} {COACH_TAG}: {SETUP_LABEL[sid]} [{sc['label']}]")
     note("bought", f"{SETUP_LABEL[sid]}, {sc['label']}: {r['message']}")
@@ -571,29 +657,135 @@ def _auto_one(engine, s, ac: dict, qt) -> None:
                   f"Stop -{sc['stop_pct']:g}%, target +{sc['take_pct']:g}%.")
 
 
+# ── timed entries: every 45 s, buy a learned setup on a short dip with a maker limit order ──
+def short_dip(df: pd.DataFrame) -> tuple[bool, str]:
+    """On 1-minute candles: is the price taking a short breather? Below its 15-minute average, or 1-minute
+    RSI under 40. Buying then, with a limit order just under the price, beats chasing the signal candle."""
+    if len(df) < 20:
+        return False, "not enough 1-minute candles"
+    c = df["close"].astype(float)
+    avg15, r = float(c.tail(15).mean()), float(rsi(c, 14).iloc[-1])
+    if c.iloc[-1] < avg15:
+        return True, f"price under its 15-minute average ({c.iloc[-1]:,.4g} < {avg15:,.4g})"
+    if r < 40:
+        return True, f"1-minute RSI {r:.0f}"
+    return False, f"no dip yet (1-minute RSI {r:.0f}, price above its 15-minute average)"
+
+
+def _armed(engine) -> list:
+    autos = engine.store.get(AUTO) or {}
+    return [s for s in engine.cfg.symbols if is_crypto(s.market) and (autos.get(s.key) or {}).get("on")
+            and (autos.get(s.key) or {}).get("timed") and engine.store.get(f"coach:armed:{s.key}")]
+
+
+def time_entry(engine, s, qt) -> None:
+    key = s.key
+    arm = engine.store.get(f"coach:armed:{key}")
+    ac = auto_cfg(engine, key)
+    last = lambda did, why: engine.store.set(f"coach:last:{key}", {"ts": time.time(), "did": did, "why": why,
+                                                                    "setups": [arm["setup"]]})
+    if engine.store.position(key):                      # the limit filled (or something else bought it)
+        engine.store.set(f"coach:armed:{key}", None)
+        return last("bought", f"{SETUP_LABEL[arm['setup']]}: limit buy filled at the maker fee")
+    o = _coach_order(engine, key)
+    if engine.ex.mode != "paper" or engine.paused or engine.store.get("killed", False) or not ac["on"]:
+        if o:
+            qt.cancel(engine, key, "buy")
+        engine.store.set(f"coach:armed:{key}", None)
+        return last("stopped", "paused or switched off")
+    if o and (time.time() - o["placed"] >= REPRICE_MIN * 60 or time.time() >= arm["until"]):
+        qt.cancel(engine, key, "buy")                  # not filled: pull it, look for the next dip
+        o = None
+    if time.time() >= arm["until"]:
+        engine.store.set(f"coach:armed:{key}", None)
+        return last("missed", f"no dip filled within {ARM_MIN} min; skipped this signal")
+    if o or engine.pending_order(key):
+        return
+    df, forming = engine.data.candles(_at(s, "1m"), 60)
+    df = df.iloc[:-1] if forming else df
+    dip, why = short_dip(df)
+    if not dip:
+        return last("armed", why)
+    price = float(engine.data.price(s))
+    limit = round(price * (1 - LIMIT_UNDER / 100), 8)
+    sc = plan(arm["style"])
+    fx = engine.data.fx(s) or 1.0
+    usd = round(engine.ex.cash_krw(s.market) / fx * ac.get("preset", 25) / 100, 2)
+    qt.buy(engine, key, usd, "limit", limit, sc["stop_pct"], sc["take_pct"],
+           reason=f"{qt.QUICK} {COACH_TAG}: {SETUP_LABEL[arm['setup']]} [{sc['label']}]",
+           expires_s=REPRICE_MIN * 60 + FAST_SECONDS)
+    last("placed", f"{why}: limit buy at {limit:,.6g} (maker fee)")
+
+
+def fast_tick(engine) -> None:
+    """The 45-second check: only does anything while a coin has an armed timed entry."""
+    coins = _armed(engine)
+    if not coins:
+        return
+    if not engine.lock.acquire(timeout=10):
+        return   # the main loop is busy; try again in 45 s
+    from . import quicktrade as qt
+    try:
+        for s in coins:
+            try:
+                time_entry(engine, s, qt)
+            except qt.QuickTradeError as ex:
+                engine.store.set(f"coach:last:{s.key}", {"ts": time.time(), "did": "skipped", "why": str(ex)})
+            except Exception as ex:
+                engine.store.event(f"{s.symbol}: trade coach entry timing error: {ex}", "error")
+        engine.store.set("coach:fast_tick", time.time())
+    finally:
+        engine.lock.release()
+
+
+class FastLoop(threading.Thread):
+    """Runs fast_tick every FAST_SECONDS (45 s). Started with the bot; idle while nothing is armed."""
+
+    def __init__(self, engine, interval: float = FAST_SECONDS):
+        super().__init__(daemon=True, name="coach-45s")
+        self.engine, self.interval = engine, interval
+        self._halt = threading.Event()
+
+    def run(self) -> None:
+        while not self._halt.wait(self.interval):
+            fast_tick(self.engine)
+
+    def stop(self) -> None:
+        self._halt.set()
+
+
 # ── what the Trade tab shows ─────────────────────────────────────────
 def view(engine, key: str | None = None) -> dict:
     st = study(engine) or {}
     rows = {r["id"]: r for r in st.get("setups", [])}
     out = {"study": st or None, "running": running(), "records": records(engine),
-           "rules": {"ttl_h": TTL / 3600, "goal": GOAL_WIN, "presets": list(PRESETS), "min_learn": MIN_LEARN, "min_check": MIN_CHECK, "veto_n": VETO_N},
+           "rules": {"ttl_h": TTL / 3600, "goal": GOAL_WIN, "presets": list(PRESETS), "min_learn": MIN_LEARN,
+                     "min_check": MIN_CHECK, "veto_n": VETO_N, "fast_seconds": FAST_SECONDS, "arm_min": ARM_MIN,
+                     "reprice_min": REPRICE_MIN, "limit_under": LIMIT_UNDER, "dip_pct": DIP_PCT,
+                     "round_plans": ROUND_PLANS},
            "styles": STYLES, "progress": engine.store.get(PROGRESS) or [],
-           "tags": TAGS, "mode": engine.ex.mode}
+           "tags": TAGS, "mode": engine.ex.mode, "fast_tick": engine.store.get("coach:fast_tick")}
     s = engine.cfg.symbol(key) if key else None
     if s is not None and is_crypto(s.market):
         seen = setup_now(engine, s)
+        ac = auto_cfg(engine, s.key)
+        mine_kind = lambda r: r["style"].endswith(TIMED) == bool(ac["timed"])
+        mini = lambda r: None if r is None else {"win_rate": r["all"]["win_rate"], "avg_pct": r["all"]["avg_pct"],
+                                                 "n": r["all"]["n"], "passes": r["passes"]}
         matches = []
         for sid in seen.get("setups", []):
-            cells = [rows[f"{sid}:{sty}"] for sty in STYLES if f"{sid}:{sty}" in rows]
+            cells = [rows[f"{sid}:{sty}{k}"] for sty in STYLES for k in ("", TIMED) if f"{sid}:{sty}{k}" in rows]
             cells += [r for r in st.get("grid_learned", []) if r["setup"] == sid]
-            cells.sort(key=lambda r: (r["passes"], r["check"]["avg_pct"] if r["check"]["n"] else -99), reverse=True)
+            cells.sort(key=lambda r: (r["passes"] and mine_kind(r), r["passes"],
+                                      r["check"]["avg_pct"] if r["check"]["n"] else -99), reverse=True)
             for c in cells[:1] or [{}]:
                 matches.append({"id": sid, "label": SETUP_LABEL[sid], "style": c.get("style"),
                                 "style_label": plan(c.get("style"))["label"] if c else None,
-                                "passes": bool(c.get("passes")), "vetoed": vetoed(engine, sid),
-                                "all": c.get("all"), "check": c.get("check"),
-                                "styles": {r["style"]: {"win_rate": r["all"]["win_rate"], "avg_pct": r["all"]["avg_pct"],
-                                                        "n": r["all"]["n"], "passes": r["passes"]} for r in cells if r["style"] in STYLES}})
+                                "passes": bool(c.get("passes")) and mine_kind(c),
+                                "passes_other": bool(c.get("passes")) and not mine_kind(c),
+                                "vetoed": vetoed(engine, sid), "all": c.get("all"), "check": c.get("check"),
+                                "styles": {sty: {"market": mini(rows.get(f"{sid}:{sty}")),
+                                                 "timed": mini(rows.get(f"{sid}:{sty}{TIMED}"))} for sty in STYLES}})
         good = [m for m in matches if m["passes"] and not m["vetoed"]]
         if not st:
             verdict, tone = "Studying the chart history. Back in a minute.", "wait"
@@ -605,7 +797,9 @@ def view(engine, key: str | None = None) -> dict:
         else:
             verdict, tone = "No clear setup right now. The coach would wait.", "no"
         out["coin"] = {"key": s.key, "symbol": s.symbol, "now": seen, "matches": matches, "verdict": verdict,
-                       "tone": tone, "auto": auto_cfg(engine, s.key),
+                       "tone": tone, "auto": ac, "armed": engine.store.get(f"coach:armed:{s.key}"),
+                       "order": bool(_coach_order(engine, s.key)),
+                       "limit_ok": bool(getattr(engine.ex, "maker_supported", lambda _s: False)(s)),
                        "last": engine.store.get(f"coach:last:{s.key}"),
                        "holding": bool(_holding_by_coach(engine, s.key))}
     return out
