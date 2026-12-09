@@ -21,6 +21,9 @@ MKT = {"upbit": "Upbit", "binance": "Binance", "coinbase": "Coinbase", "kis_kr":
        "etrade": "E*TRADE"}
 
 
+QUICK = "Quick trade"   # reason prefix for orders placed from the dashboard's Trade tab (app/quicktrade.py)
+
+
 def trailed_stop(pos: Position, price: float, risk, fee_rate: float) -> float:
     """Where the stop should be given the best price seen. Shared by the engine, shadows and the backtester."""
     high = max(pos.highest or pos.avg_price, price)
@@ -333,7 +336,7 @@ class Engine:
             raise RuntimeError(f"{s.symbol}: pending maker sell has no local position; reconcile before trading")
 
         # resting limit buy from an earlier signal: filled, still waiting, or expired
-        if not pos and self._check_maker(s, price, fx, cancel=self.paused):
+        if not pos and self._check_maker(s, price, fx, cancel=self.paused and not self._manual_order(s.key)):
             return
         pos = pos or self.store.position(s.key)
 
@@ -358,7 +361,9 @@ class Engine:
             self.store.set(f"filtered_bar:{s.key}", bar_id)  # log each filtered setup once per candle
             self.store.add_signal(s.key, "BUY", sig.reason, "filtered", sig.snapshot)
             self.shadow.record(s, "filtered", sig, price, bar_id, "filtered")
-        if sig.action == "SELL" and pos:
+        if sig.action == "SELL" and pos and self.is_manual(s.key):
+            pass   # your own quick-trade position: you decide when it's sold (stop / take-profit still run)
+        elif sig.action == "SELL" and pos:
             if self._maker_exit_on(s):
                 self._place_maker_sell(s, pos, price, fx, sig.reason)
             else:
@@ -377,7 +382,7 @@ class Engine:
             s = self.cfg.symbol(key)
             if s and not pos and self.pending_order(key):
                 self.last_prices[key] = price
-                self._check_maker(s, price, self.data.fx(s), cancel=self.paused)
+                self._check_maker(s, price, self.data.fx(s), cancel=self.paused and not self._manual_order(key))
                 return
             if not pos or not s:
                 return
@@ -497,7 +502,8 @@ class Engine:
         kind = intent["kind"]
         if kind == "entry":
             self._record_buy(s, fill, price, fx, intent["bar_id"], reason, intent["atr"], intent["snapshot"],
-                             intent["stop_dist"], intent["target_dist"], intent["ai_decision"], intent["ai_reason"])
+                             intent["stop_dist"], intent["target_dist"], intent["ai_decision"], intent["ai_reason"],
+                             manual=bool(intent.get("manual")))
         elif kind == "long_buy":
             self.longterm.record_buy(key, s, fill, price, fx, reason)
         else:
@@ -514,12 +520,16 @@ class Engine:
                 self.longterm.record_sell(key, s, pos, fill, price, fx, reason)
             elif kind == "add":
                 self._record_add(s, pos, fill, price, fx, reason, intent["extra"])
+            elif kind == "manual_add":   # quick trade: buying more of a coin already held
+                extra = self.store.get(f"pos_extra:{key}") or {"entry0": pos.avg_price, "init_qty": pos.qty,
+                                                                "partial": False, "adds": 0}
+                self._record_add(s, pos, fill, price, fx, reason, dict(extra, adds=extra.get("adds", 0)))
             else:
                 raise ValueError(f"unknown order purpose {kind}")
 
     def _record_buy(self, s: SymbolCfg, fill, price: float, fx: float, bar_id: str, reason: str, atr: float,
                     snapshot: dict, stop_dist: float, target_dist: float, ai_decision: str, ai_reason: str,
-                    maker: bool = False) -> None:
+                    maker: bool = False, manual: bool = False) -> None:
         stop = fill.price - stop_dist  # re-anchor to the actual fill price
         target = fill.price + target_dist if target_dist > 0 else 0.0
         opened = now_iso()
@@ -529,7 +539,8 @@ class Engine:
             stop=stop, target=target, opened_at=opened, entry_bar=bar_id, entry_reason=reason,
             initial_stop=stop, highest=fill.price, entry_atr=atr))
         self.store.set(f"entered_bar:{s.key}", bar_id)
-        self.store.set(f"pos_extra:{s.key}", {"entry0": fill.price, "init_qty": fill.qty, "partial": False, "adds": 0})
+        self.store.set(f"pos_extra:{s.key}", {"entry0": fill.price, "init_qty": fill.qty, "partial": False, "adds": 0,
+                                                 "manual": manual})
         slip = (fill.price / price - 1) * 100
         self.store.add_trade(
             key=s.key, symbol=s.symbol, market=s.market, side="BUY", qty=fill.qty, price=fill.price,
@@ -557,6 +568,13 @@ class Engine:
 
     def pending_order(self, key: str) -> dict | None:
         return self.store.get(f"maker:{key}")
+
+    def _manual_order(self, key: str) -> bool:
+        return bool((self.pending_order(key) or {}).get("manual"))
+
+    def is_manual(self, key: str) -> bool:
+        """Opened from the Trade tab: only its stop-loss / take-profit sell it, not the strategy's exit signal."""
+        return bool((self.store.get(f"pos_extra:{key}") or {}).get("manual"))
 
     def _unknown_makers(self) -> bool:
         return any(order and not order.get("order_id") for s in self.cfg.symbols
@@ -629,7 +647,12 @@ class Engine:
         self.store.set(f"maker:{s.key}", None)
         if fill and fill.ok:
             self._record_buy(s, fill, o["price"], fx, o["bar_id"], o["reason"], o["atr"], o["snapshot"],
-                             o["stop_dist"], o["target_dist"], o["ai_decision"], o["ai_reason"], maker=True)
+                             o["stop_dist"], o["target_dist"], o["ai_decision"], o["ai_reason"], maker=True,
+                             manual=bool(o.get("manual")))
+        elif o.get("manual"):
+            why = (f"quick-trade limit buy at {_fmt(o['limit'])} expired unfilled" if state == "expired"
+                   else "quick-trade limit buy cancelled")
+            self.store.event(f"{s.symbol}: {why}")
         else:
             why = (f"limit {_fmt(o['limit'])} not reached in {self.cfg.execution.maker_wait_minutes} min — "
                    "price ran away, trade skipped" if state == "expired" else "limit order was cancelled")
@@ -679,6 +702,11 @@ class Engine:
                 self.store.set(f"maker_sell:{s.key}", None)
                 self._record_sell(s, pos, fill, o["price"], fx, o["reason"] + " [limit sell, maker fee]")
                 return
+        if o.get("manual"):   # quick-trade limit sell: never turned into a market sell behind your back
+            if state == "dead" or time.time() >= o["expires"]:
+                self._cancel_maker_sell(s, pos, fx)
+                self.store.event(f"{s.symbol}: quick-trade limit sell at {_fmt(o['limit'])} expired unfilled")
+            return
         if state == "dead" or time.time() >= o["expires"]:
             mins = self.cfg.execution.maker_wait_minutes
             self._sell(s, pos, price, fx, o["reason"] + f" [limit sell not filled in {mins} min, sold at market]")
@@ -747,7 +775,8 @@ class Engine:
         pos.avg_price = (pos.qty * pos.avg_price + fill.qty * fill.price) / (pos.qty + fill.qty)
         pos.qty += fill.qty
         self.store.save_position(pos)
-        ex["adds"] = 1
+        if not reason.startswith(QUICK):
+            ex["adds"] = 1   # the bot adds to a winner once; a quick-trade top-up doesn't use that up
         self.store.set(f"pos_extra:{s.key}", ex)
         self.store.add_trade(
             key=s.key, symbol=s.symbol, market=s.market, side="BUY", qty=fill.qty, price=fill.price,

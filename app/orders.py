@@ -25,7 +25,7 @@ class OrderLedger:
         intent = dict(context, key=context.get("key", symbol.key), qty=qty, price=price, fx=fx)
         if self.mode == "live" and side == "buy" and (self.pending() or engine._unknown_makers()):
             return Fill(False, message="entry blocked while an exchange order needs recovery")
-        if side == "buy" and context["kind"] != "entry":
+        if side == "buy" and context["kind"] not in ("entry", "manual_add"):
             blocked = engine.account_entry_block()
             if blocked:
                 return Fill(False, message=blocked)

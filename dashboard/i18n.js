@@ -226,6 +226,13 @@
     'Lab': '실험실', 'Replay again now': '지금 다시 돌려보기', 'with no fees': '수수료 없이', 'after Coinbase fees': '코인베이스 수수료 후',
     'after fees': '수수료 후', 'About the 90% goal': '90% 목표에 대해', '🏆 Best after fees': '🏆 수수료 후 1위',
     'the 90% goal: win 9 of 10 and make money': '90% 목표: 10번 중 9번 이기고 돈도 버는 것',
+    // quick trade (Trade tab)
+    'Trade': '거래', 'Buy': '매수', 'Sell': '매도', 'Market': '시장가', 'Limit': '지정가', 'Limit price': '지정가격',
+    'Spend': '사용 금액', 'Max': '최대', 'PAPER MONEY': '모의 자금', 'Open orders': '미체결 주문', 'Cancel': '취소',
+    'Your quick trades': '내 빠른 거래', 'Sell half': '절반 매도', 'Close all at market': '시장가로 전부 매도',
+    'Stop-loss below buy': '매수가 아래 손절', 'Take-profit above buy': '매수가 위 익절',
+    'fills if the price drops below this': '가격이 이 아래로 내려가면 체결', 'fills if the price rises above this': '가격이 이 위로 올라가면 체결',
+    'Pick how much to sell.': '매도할 양을 고르세요.', 'Nothing yet. Pick an amount and tap Buy.': '아직 없습니다. 금액을 고르고 매수를 누르세요.',
     // trade radar
     'Radar': '레이더', 'Scanning…': '살펴보는 중…', 'every setup the rules found': '규칙이 찾은 모든 조건',
     'ready to buy': '매수 준비됨', 'getting closer': '가까워지는 중', 'blocked': '차단됨', 'holding': '보유 중',
