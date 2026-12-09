@@ -186,3 +186,54 @@ def test_autopilot_uses_the_learned_style_stop_and_target(monkeypatch):
     pos = eng.store.position(sym.key)
     assert abs(pos.avg_price - pos.stop - 15.0) < 1e-6 and abs(pos.target - pos.avg_price - 3.0) < 1e-6
     assert eng.store.get(f"coach:open:{sym.key}")["style"] == "flip"
+
+
+def test_keeps_learning_new_exit_plans_each_round_and_retests_the_best():
+    first = coach.next_plans({})
+    assert len(first) == coach.ROUND_PLANS and all(p in coach.GRID for p in first)
+    rng = np.random.default_rng(3)
+    c = 100 * np.exp(np.cumsum(rng.normal(0, 0.01, 3000)))
+    res = coach.study_frames({"X-USD": candles(c, 0.004)}, 0.012, first[:5])
+    explored = coach.merge_round({}, res, now=1.0)
+    assert set(first[:5]) <= set(explored) and "flip" in explored and "swing" in explored
+    second = coach.next_plans(explored)
+    assert not (set(second[coach.RETEST:]) & set(explored))          # new plans after the re-tests
+    assert set(second[:coach.RETEST]) <= set(explored)               # best so far re-tested on new candles
+    board = coach.leaderboard(explored, 0.012)
+    assert board["plans_tried"] == len(explored) and board["best_any"]["win"] > 0
+    assert board["best_paying"] is None and board["reached"] is False   # noise doesn't pay after fees
+
+
+def test_wide_stop_tiny_target_gets_a_high_win_rate_but_never_counts_unless_it_pays():
+    explored = {"g1.5-40-720": {"ts": 1, "cells": [
+        {"setup": "drop", "n": 600, "win": 94.5, "avg": -1.2, "check_win": 93.0, "check_avg": -1.3, "passes": False}]}}
+    b = coach.leaderboard(explored, 0.006)
+    assert b["best_any"]["win"] == 94.5 and b["best_paying"] is None and not b["reached"]
+    assert b["best_any"]["break_even"] > 94.5
+
+
+def test_compute_round_saves_progress(monkeypatch):
+    eng, sym, _ = make()
+    rng = np.random.default_rng(5)
+    df = candles(100 * np.exp(np.cumsum(rng.normal(0, 0.01, 1500))), 0.004)
+    monkeypatch.setattr(eng, "history", lambda s, bars: df)
+    r1 = coach.compute(eng)
+    r2 = coach.compute(eng)
+    assert r1["round"] == 1 and r2["round"] == 2 and "grid" not in r2
+    prog = eng.store.get(coach.PROGRESS)
+    assert len(prog) == 2 and prog[1]["plans"] > prog[0]["plans"]
+    assert r2["board"]["plans_tried"] == len(eng.store.get(coach.EXPLORED))
+
+
+def test_autopilot_can_use_a_learned_grid_plan(monkeypatch):
+    eng, sym, data = make()
+    data.px = 100.0
+    coach.set_auto(eng, sym.key, True, 10)
+    s = {"n": 40, "wins": 25, "win_rate": 62.5, "avg_pct": 1.0, "total_pct": 40.0}
+    row = {"id": "up:g8-20-336", "setup": "up", "style": "g8-20-336", "passes": True, "check": s, "all": s, "learn": s}
+    eng.store.set(coach.KEY, {"epoch": time.time(), "learned": [row["id"]], "setups": [], "grid_learned": [row]})
+    monkeypatch.setattr(coach, "setup_now", lambda e, s: {"ready": True, "tags": ["up"], "setups": ["up"]})
+    coach.autopilot(eng)
+    pos = eng.store.position(sym.key)
+    assert abs(pos.avg_price - pos.stop - 20.0) < 1e-6 and abs(pos.target - pos.avg_price - 8.0) < 1e-6
+    assert eng.store.get(f"coach:open:{sym.key}")["style"] == "g8-20-336"
