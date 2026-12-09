@@ -43,7 +43,7 @@ def test_condition_filter_and_pause_show_as_gates():
     eng.signals.check = lambda m, sym=None: [Decision("funding", "block", "funding 0.09%/8h — longs are crowded")]
     eng.set_paused(True)
     gates = {g["label"]: g for g in fresh(eng)["symbols"][0]["gates"]}
-    assert not gates["Bot paused"]["ok"] and not gates["Market conditions"]["ok"]
+    assert not gates["Auto trade is off"]["ok"] and not gates["Market conditions"]["ok"]
     assert "longs are crowded" in gates["Market conditions"]["detail"]
 
 

@@ -80,6 +80,10 @@ class TopupBody(BaseModel):
     note: str = ""
 
 
+class AutoTradeBody(BaseModel):
+    on: bool
+
+
 class KillBody(BaseModel):
     confirm: str
 
@@ -410,9 +414,12 @@ def build_app(cfg: Config | None = None, engine: Engine | None = None, run_loop:
         if rec.get("problems"):
             add("bad", f"Broker check found {len(rec['problems'])} mismatch(es) with your holdings", "alertCard")
         if store.get("killed", False):
-            add("act", "Kill switch was used: the bot is paused. Press Resume when you're ready", "controls")
+            add("act", "Kill switch was used: Auto trade is off. Turn it back on when you're ready", "autoCard")
+        elif e.paused and (store.get("paused_why") or "").startswith("you"):
+            add("info", "Auto trade is off: the bot won't open new trades until you turn it on")
         elif e.paused:
-            add("act", "Paused: no new trades until you press Resume", "controls")
+            add("act", f"Auto trade is off ({store.get('paused_why') or 'paused'}): turn it back on when you're ready",
+                "autoCard")
         if day_pnl <= -abs(c.risk.daily_loss_limit_pct):
             add("act", f"Daily loss limit reached ({day_pnl:.1f}%): no new buys today")
         elif buys_today >= c.risk.max_trades_per_day:
@@ -468,7 +475,7 @@ def build_app(cfg: Config | None = None, engine: Engine | None = None, run_loop:
         return {
             "health": health,
             "mode": c.trading_mode, "data_source": c.data_source, "kis_env": c.secrets.kis_env,
-            "paused": e.paused, "ai_active": e.ai.active, "ai_enabled": c.ai.enabled,
+            "paused": e.paused, "auto_trade": e.auto_trade(), "ai_active": e.ai.active, "ai_enabled": c.ai.enabled,
             "equity_krw": equity, "cash_krw": cash, "day_pnl_pct": day_pnl, "trades_today": trades_today,
             "total_pnl_pct": (equity / start - 1) * 100 if start else 0,
             "drawdown_pct": store.get("drawdown_pct") or 0, "recent_profit_factor": store.get("recent_profit_factor"),
@@ -726,6 +733,17 @@ def build_app(cfg: Config | None = None, engine: Engine | None = None, run_loop:
         return settings_payload()
 
     # ── controls ──
+    @app.post("/api/autotrade", dependencies=[Depends(auth)])
+    def autotrade(body: AutoTradeBody):
+        """The dashboard's Auto trade switch. Off = no new bot trades (exits still run). Paper or live alike:
+        this only ever stops buying, it never places an order."""
+        if body.on:
+            store.set("killed", False)
+            engine.set_paused(False)
+        elif not engine.paused:
+            engine.set_paused(True)
+        return engine.auto_trade()
+
     @app.post("/api/pause", dependencies=[Depends(auth)])
     def pause():
         engine.set_paused(True)

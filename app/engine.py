@@ -112,9 +112,23 @@ class Engine:
     def paused(self) -> bool:
         return bool(self.store.get("paused", False))
 
-    def set_paused(self, v: bool) -> None:
+    def set_paused(self, v: bool, why: str = "you turned it off") -> None:
+        """The "Auto trade" switch. Paused (= Auto trade OFF) stops every new bot buy: strategy entries,
+        coach trades, long-term/DCA buys, pyramid adds, and resting bot limit buys. Exits keep running, so
+        open positions stay protected by their stop-loss / take-profit / trailing stop. Manual Trade-tab
+        orders still work. Saved in the store, so it survives restarts."""
         self.store.set("paused", v)
-        self.store.event("bot paused — no new buys (exits still run)" if v else "bot resumed")
+        self.store.set("paused_why", why if v else "")
+        self.store.set("paused_at", time.time())
+        self.store.event(f"Auto trade OFF ({why}): no new bot buys, stops and targets still protect open positions"
+                         if v else "Auto trade ON: the bot is scanning and can open trades again")
+
+    def auto_trade(self) -> dict:
+        killed = bool(self.store.get("killed", False))
+        return {"on": not self.paused and not killed, "killed": killed,
+                "why": self.store.get("paused_why") or ("" if not self.paused else "paused"),
+                "since": self.store.get("paused_at"), "loop_seconds": self.cfg.loop_seconds,
+                "coins": sum(1 for s in self.cfg.symbols if s.enabled and not self.paused_reason(s))}
 
     # ── accounting ──
     def swing_positions(self) -> list[Position]:
@@ -906,7 +920,7 @@ class Engine:
         if sh["closed"]:
             lines.append(f"Claude vetoes so far: {sh['verdict']}")
         if self.paused:
-            lines.append("⏸ Bot is PAUSED")
+            lines.append("⏸ Auto trade is OFF (no new buys; stops still run)")
         return "\n".join(lines)
 
     def reconcile(self) -> list[str]:
@@ -957,7 +971,7 @@ class Engine:
         """Sell everything at market and pause. Positions in closed markets are left with a warning."""
         msgs = []
         with self.lock:
-            self.store.set("paused", True)
+            self.set_paused(True, "kill switch sold everything")
             self.store.set("killed", True)
             self.orders.recover()
             for s in self.cfg.symbols:

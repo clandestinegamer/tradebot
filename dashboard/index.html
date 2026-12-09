@@ -263,6 +263,22 @@
   @media (max-width:979px){ #t-trade .col{display:contents} .qt-hero{order:1} #qtCoach{order:2} .qt-ticket{order:3} #qtPos{order:4} #qtOrdersCard{order:5} #qtFillsCard{order:6} #qtLearn{order:7} }
   @media (max-width:420px){ nav button{font-size:11.5px;padding:14px 0} }
   @media (min-width:980px){ #t-trade .cols{grid-template-columns:minmax(0,7fr) minmax(0,5fr)} .qt-px{font-size:48px} #qtChart{height:220px} }
+  /* AUTO TRADE switch: one global on/off for the bot's own trading (Overview + Trade tab). */
+  .auto{display:flex;align-items:center;gap:14px;padding:12px 14px;border-radius:14px;border:1px solid var(--line);background:var(--card);cursor:pointer;user-select:none;transition:border-color .2s,background .2s}
+  .auto.on{border-color:#2ea04366;background:linear-gradient(90deg,#12261a,var(--card) 70%)}
+  .auto.off{border-color:#d2992266;background:linear-gradient(90deg,#2a2210,var(--card) 70%)}
+  .auto .sw{flex:none;position:relative;width:58px;height:32px;border-radius:99px;background:#30363d;border:0;padding:0;transition:background .2s}
+  .auto.on .sw{background:var(--up)}
+  .auto .sw::after{content:'';position:absolute;top:3px;left:3px;width:26px;height:26px;border-radius:50%;background:#fff;box-shadow:0 1px 3px #0008;transition:left .2s}
+  .auto.on .sw::after{left:29px}
+  .auto .at-txt{flex:1;min-width:0}
+  .auto .at-title{font-weight:800;font-size:17px;letter-spacing:.01em;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .auto .at-state{font-size:11px;font-weight:800;letter-spacing:.08em;padding:2px 8px;border-radius:99px}
+  .auto.on .at-state{background:var(--up);color:#04140a} .auto.off .at-state{background:var(--warn);color:#1a1200}
+  .auto .at-sub{font-size:13px;color:var(--mut);margin-top:3px}
+  .auto .at-why{font-size:12.5px;color:var(--warn);margin-top:3px}
+  .auto.busy{opacity:.6;pointer-events:none}
+  .auto.mini{padding:9px 12px} .auto.mini .at-title{font-size:15px} .auto.mini .sw{width:50px;height:28px} .auto.mini .sw::after{width:22px;height:22px} .auto.mini.on .sw::after{left:25px}
 </style>
 </head>
 <body>
@@ -281,6 +297,10 @@
 <main>
   <!-- OVERVIEW -->
   <section class="tab on" id="t-home">
+    <div class="auto" id="autoCard" role="switch" aria-checked="false" tabindex="0" onclick="toggleAuto(this)" onkeydown="if(event.key===' '||event.key==='Enter'){event.preventDefault();toggleAuto(this)}">
+      <span class="sw" aria-hidden="true"></span>
+      <div class="at-txt"><div class="at-title">Auto trade <span class="at-state">…</span></div><div class="at-sub"></div><div class="at-why"></div></div>
+    </div>
     <!-- SCOREBOARD: the first thing you see. Balance in dollars, the chart with every trade on it,
          and an honest win-rate dial that always shows the break-even line and the profit after fees. -->
     <div class="card hero" id="scoreCard">
@@ -334,7 +354,6 @@
     <div class="card" id="controlsCard">
       <h2><span>Controls</span><span id="ai"></span></h2>
       <div class="btns">
-        <button id="pauseBtn" onclick="togglePause()">Pause</button>
         <button onclick="post('/api/tick').then(()=>setTimeout(load,1500))">Check now</button>
       </div>
       <button class="danger" style="width:100%;margin-top:8px" onclick="$('kill').style.display='block'">Kill switch — sell everything</button>
@@ -356,6 +375,10 @@
   <!-- TRADE: buy / sell a coin yourself in one or two taps, like an exchange app. Paper account only.
        Orders go through the bot's own order ledger, so they show up in the journal and scoreboard. app/quicktrade.py -->
   <section class="tab" id="t-trade">
+    <div class="auto mini" id="autoTrade" role="switch" aria-checked="false" tabindex="0" onclick="toggleAuto(this)" onkeydown="if(event.key===' '||event.key==='Enter'){event.preventDefault();toggleAuto(this)}">
+      <span class="sw" aria-hidden="true"></span>
+      <div class="at-txt"><div class="at-title">Auto trade <span class="at-state">…</span></div><div class="at-sub"></div><div class="at-why"></div></div>
+    </div>
     <div class="qt-coins" id="qtCoins"></div>
     <div class="cols"><div class="col">
       <div class="card qt-hero">
@@ -665,7 +688,7 @@ function render(s) {
   const et = s.etrade || {};
   $('etBanner').textContent = et.used && et.live_mode && et.configured && !et.connected ? '🔑 E*TRADE login needed today — stock trades are paused (Settings → E*TRADE)' : '';
   renderEtrade(et);
-  $('pauseBtn').textContent = s.paused ? 'Resume' : 'Pause'; $('pauseBtn').className = s.paused ? 'primary' : '';
+  renderAuto(s.auto_trade);
   $('ai').innerHTML = s.ai_active ? '<span class="up">Claude review on</span>' : (s.ai_enabled ? '<span class="dn">AI key missing</span>' : 'AI review off');
   const swing = s.positions.filter(p => !/^(core|dca|grid):/.test(p.key));
   $('npos').textContent = swing.length;
@@ -996,7 +1019,7 @@ function qtEst() {
     else { msg = 'Pick how much to sell.'; ok = false; }
   }
   if (!b.enabled) msg = 'Quick trade places paper orders only. Real-money manual orders are switched off.';
-  else if (b.killed) msg = 'The kill switch was used. Press Resume on the Overview to trade again.';
+  else if (b.killed) msg = 'The kill switch was used. Turn Auto trade back on to trade again.';
   $('qtEst').innerHTML = msg;
   $('qtGo').disabled = !ok || QT.busy || (QT.type === 'limit' && !lim);
 }
@@ -1407,7 +1430,30 @@ async function addTopup() {
   catch (e) { $('acMsg').textContent = e.message; }
 }
 
-async function togglePause() { await post(ST && ST.paused ? '/api/resume' : '/api/pause'); load(); }
+function renderAuto(at) {
+  if (!at) return;
+  const live = ST && ST.mode === 'live';
+  const sub = at.on
+    ? `Scanning ${at.coins} ${at.coins === 1 ? 'coin' : 'coins'} every ${at.loop_seconds < 120 ? at.loop_seconds + ' s' : Math.round(at.loop_seconds / 60) + ' min'}. The bot opens and closes its own trades${live ? '' : ' with paper money'}.`
+    : 'Not opening new trades. Coins you already hold keep their stop-loss and take-profit, so the bot can still sell them. Your own Trade-tab buys and sells still work.';
+  const why = at.on ? '' : at.killed ? 'The kill switch sold everything. Turn this on to trade again.'
+    : at.why && !/^you/.test(at.why) ? 'Turned off: ' + at.why + '.' : at.since ? 'Off since ' + when(new Date(at.since * 1000).toISOString()) : '';
+  document.querySelectorAll('.auto').forEach(el => {
+    el.classList.toggle('on', at.on); el.classList.toggle('off', !at.on);
+    el.setAttribute('aria-checked', at.on ? 'true' : 'false');
+    el.querySelector('.at-state').textContent = at.on ? 'ON' : 'OFF';
+    el.querySelector('.at-sub').textContent = sub;
+    el.querySelector('.at-why').textContent = why;
+    el.title = at.on ? 'Tap to stop the bot opening new trades' : 'Tap to let the bot scan and trade';
+  });
+}
+async function toggleAuto(el) {
+  const on = !(ST && ST.auto_trade && ST.auto_trade.on);
+  const all = document.querySelectorAll('.auto'); all.forEach(x => x.classList.add('busy'));
+  try { const at = await post('/api/autotrade', {on}); if (ST) ST.auto_trade = at; renderAuto(at); load(); }
+  catch (e) { all.forEach(x => x.querySelector('.at-why').textContent = 'Could not switch: ' + e.message); }
+  finally { all.forEach(x => x.classList.remove('busy')); }
+}
 async function kill() {
   try { const r = await post('/api/kill', {confirm: $('killTxt').value.trim()}); $('killMsg').textContent = r.results.join(' · ') || 'No positions.'; $('killTxt').value = ''; load(); }
   catch (e) { $('killMsg').textContent = e.message; }
@@ -1458,7 +1504,7 @@ function renderHealth(h) {
   const titles = {ok: 'Everything is OK', act: 'Needs your attention', bad: 'Something is wrong'};
   $('okIcon').className = 'okicon ' + h.overall; $('okIcon').textContent = h.overall === 'ok' ? '✓' : '!';
   $('okTitle').textContent = titles[h.overall];
-  const parts = [h.paused ? 'Paused' : 'Running', h.seconds_since_check == null ? 'not checked yet' : 'checked ' + agoS(h.seconds_since_check),
+  const parts = [h.paused ? 'Auto trade off' : 'Auto trade on', h.seconds_since_check == null ? 'not checked yet' : 'checked ' + agoS(h.seconds_since_check),
     `today ${h.buys_today} ${h.buys_today === 1 ? 'buy' : 'buys'}, ${h.sells_today} ${h.sells_today === 1 ? 'sell' : 'sells'}`,
     `${h.open_positions} open ${h.open_positions === 1 ? 'position' : 'positions'}`];
   $('okSub').textContent = parts.join(' · ');
