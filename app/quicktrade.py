@@ -110,10 +110,12 @@ def _why_quiet(engine, cs: list[SymbolCfg]) -> list[dict]:
 
 def _who(reason: str) -> str:
     """Who placed a trade: you (Trade tab), the coach (Trade tab, on autopilot) or the strategy."""
-    from .coach import COACH_TAG
+    from .coach import COACH_TAG, PRACTICE_TAG
     if not reason.startswith(QUICK):
         return "strategy"
-    return "coach" if COACH_TAG in reason[:24] else "you"
+    if COACH_TAG in reason[:24]:
+        return "practice" if PRACTICE_TAG in reason else "coach"
+    return "you"
 
 
 def _order_view(o: dict | None, side: str) -> dict | None:
@@ -144,7 +146,8 @@ def board(engine, key: str | None = None) -> dict:
         position = {"qty": pos.qty, "avg": pos.avg_price, "value_usd": pos.qty * px,
                     "pnl_usd": pos.qty * (px - pos.avg_price), "pnl_pct": (px / pos.avg_price - 1) * 100,
                     "stop": pos.stop, "target": pos.target, "manual": engine.is_manual(s.key),
-                    "who": (engine.store.get(f"coach:open:{s.key}") or {}).get("who")
+                    "who": ("practice" if (engine.store.get(f"coach:open:{s.key}") or {}).get("practice") else
+                            (engine.store.get(f"coach:open:{s.key}") or {}).get("who"))
                     or ("you" if engine.is_manual(s.key) else "strategy")}
     orders = [o for o in (_order_view(engine.pending_order(s.key), "buy"),
                           _order_view(engine.pending_sell(s.key), "sell")) if o]

@@ -268,8 +268,12 @@
   .cc-bar u.goal{background:var(--warn)} .cc-bar u b{position:absolute;top:-17px;transform:translateX(-50%);font-size:10.5px;color:var(--mut);white-space:nowrap;font-weight:600}
   .cc-bar u.goal b{color:var(--warn);top:18px}
   .cc-road p{margin:6px 0 0;font-size:13px;line-height:1.5}
+  .cc-practice{border-color:#4a3a12}
+  .cc-practice select{width:100%;margin:4px 0 0;font-size:14px;padding:9px 10px}
+  .pr-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}
+  .pr-now{margin-top:10px;padding:10px 12px;border-radius:10px;background:#2a2212;color:#e3b341;font-size:13.5px;line-height:1.45}
   .tag.who{background:#21262d;color:var(--mut)} .tag.who.bot{background:#2a1f4a;color:#b392f0}
-  @media (max-width:979px){ #t-trade .col{display:contents} .qt-hero{order:1} #qtCoach{order:2} .qt-ticket{order:3} #qtPos{order:4} #qtOrdersCard{order:5} #qtFillsCard{order:6} #qtLearn{order:7} }
+  @media (max-width:979px){ #t-trade .col{display:contents} .qt-hero{order:1} #qtCoach{order:2} #qtPractice{order:2} .qt-ticket{order:3} #qtPos{order:4} #qtOrdersCard{order:5} #qtFillsCard{order:6} #qtLearn{order:7} }
   @media (max-width:420px){ nav button{font-size:11.5px;padding:14px 0} }
   @media (min-width:980px){ #t-trade .cols{grid-template-columns:minmax(0,7fr) minmax(0,5fr)} .qt-px{font-size:48px} #qtChart{height:220px} }
   /* AUTO TRADE switch: one global on/off for the bot's own trading (Overview + Trade tab). */
@@ -397,6 +401,7 @@
         <svg id="qtChart" viewBox="0 0 600 120" preserveAspectRatio="none"></svg>
       </div>
       <div class="card cc-hero" id="qtCoach"><h2><span>🤖 Trade coach</span><span class="mut" id="ccSub">studying…</span></h2><div id="ccBody"><div class="empty">Loading the coach…</div></div></div>
+      <div class="card cc-practice" id="qtPractice"><h2><span>🎯 Practice mode</span><span class="qt-paper" style="margin-left:auto">PAPER · PRACTICE</span></h2><div id="prBody"><div class="empty">Loading…</div></div></div>
       <div class="card qt-pos" id="qtPos" style="display:none"></div>
       <div class="card" id="qtOrdersCard" style="display:none"><h2><span>Open orders</span><span class="mut" id="qtOrdersN"></span></h2><div id="qtOrders"></div></div>
     </div><div class="col">
@@ -944,7 +949,7 @@ function qtShow(b) {
   // position, with one-tap close
   const p = b.position;
   $('qtPos').style.display = p ? '' : 'none';
-  if (p) $('qtPos').innerHTML = `<h2><span>Your ${esc(b.base)}</span><span class="mut">${p.who === 'coach' ? 'bought by the coach here' : p.manual ? 'bought here' : 'bought by the strategy'}</span></h2>
+  if (p) $('qtPos').innerHTML = `<h2><span>Your ${esc(b.base)}</span><span class="mut">${p.who === 'practice' ? 'practice trade by the coach' : p.who === 'coach' ? 'bought by the coach here' : p.manual ? 'bought here' : 'bought by the strategy'}</span></h2>
     <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px"><div class="big">${usd(p.value_usd)}</div><div class="${cls(p.pnl_usd)}" style="font-weight:700;font-variant-numeric:tabular-nums">${usd(p.pnl_usd, true)} · ${pct(p.pnl_pct)}</div></div>
     <div class="row"><span>Holding <b>${qtQty(p.qty)} ${esc(b.base)}</b></span><span>Avg buy <b>${qtPx(p.avg)}</b></span><span>Stop <b>${qtPx(p.stop)}</b></span>${p.target > 0 ? `<span>Target <b>${qtPx(p.target)}</b></span>` : ''}</div>
     <div class="sub mut" style="font-size:12px;margin-top:6px">Before the sell fee. Profit shows after both fees once it's sold.</div>
@@ -1058,7 +1063,7 @@ const CC = {ts: 0, v: null, busy: false, style: null, entry: null};
 const ccBe = b => b == null ? "can't pay: target under the fees" : 'needs ' + b + '%';
 const ccHold = h => h >= 48 ? Math.round(h / 24) + ' days' : h >= 1 ? h + ' h' : Math.round(h * 60) + ' min';
 const ccMini = x => x && x.n ? `<b style="color:var(--txt)">${x.win_rate}% win</b>, <span class="${cls(x.avg_pct)}">${pct(x.avg_pct)}</span>` : '—';
-const CC_WHO = {you: 'You', coach: 'Coach', strategy: 'Bot'};
+const CC_WHO = {you: 'You', coach: 'Coach', strategy: 'Bot', practice: 'Practice'};
 const ccWr = s => s && s.n ? `${s.win_rate}% win` : 'no trades';
 function ccPlain(v) {   // the coin's chart right now, in words
   const n = v.now || {};
@@ -1087,13 +1092,40 @@ async function renderCoach() {
     $('ccBody').innerHTML = `<div class="mut" style="font-size:13px">What ${base}'s hourly chart looks like now</div>${ccPlain(c)}
       <div class="cc-verdict ${c.tone}">${esc(c.verdict)}</div>${ms}${auto}`;
   } else $('ccBody').innerHTML = '<div class="empty">Pick a coin.</div>';
+  ccPractice(v);
   ccLearn(v);
+}
+function ccPractice(v) {   // Practice mode setup, right on the Trade tab
+  const c = v.coin; if (!c) { $('prBody').innerHTML = ''; return; }
+  const a = c.auto, base = esc(c.symbol.split('-')[0]), r = v.records, pr = r.practice || {n: 0}, live = v.mode === 'paper';
+  const opt = (o) => `<option value="${o.id}" ${a.p_setup === o.id ? 'selected' : ''}>${esc(o.label)}${o.avg_pct == null ? ' · too few trades' : ` · ${pct(o.avg_pct)} a trade`}</option>`;
+  const now = c.practice_now && c.practice_now[0];
+  $('prBody').innerHTML = !live ? '<div class="mut" style="font-size:13px">Practice mode only runs on the paper account.</div>' : `
+    <div class="mut" style="font-size:13px;line-height:1.5">Lets the coach trade its best setup <b style="color:var(--txt)">even though nothing has made money after fees yet</b>, so you can watch it buy and sell here and it learns from live results. Expect small losses. It doesn't wait for the 50-day market filter that is keeping the bot's own strategy out.</div>
+    <label class="switch" style="margin-top:10px;font-weight:650"><span>Practice on ${base}</span><input type="checkbox" ${a.practice && a.on ? 'checked' : ''} onchange="prSet({practice: this.checked, on: this.checked ? true : ${a.on && !a.practice}})"></label>
+    <div class="pr-grid">
+      <div><div class="qt-lbl" style="margin-top:0"><span>Setup</span></div><select onchange="prSet({p_setup: this.value})"><option value="best" ${a.p_setup === 'best' ? 'selected' : ''}>Best available</option>${c.practice_options.map(opt).join('')}</select></div>
+      <div><div class="qt-lbl" style="margin-top:0"><span>Sell style</span></div><select onchange="prSet({p_style: this.value})"><option value="best" ${a.p_style === 'best' ? 'selected' : ''}>Best for the setup</option>${Object.entries(v.styles).map(([k, x]) => `<option value="${k}" ${a.p_style === k ? 'selected' : ''}>${esc(x.label)} (+${x.take_pct}% / -${x.stop_pct}%)</option>`).join('')}</select></div>
+    </div>
+    <div class="cc-pre">Size ${v.rules.presets.map(p => `<button class="${a.preset === p ? 'on' : ''}" onclick="prSet({preset: ${p}})">${p}%</button>`).join('')} of cash</div>${c.limit_ok ? `<div class="cc-pre">Buys <button class="${a.timed ? '' : 'on'}" onclick="prSet({timed: false})">At market</button><button class="${a.timed ? 'on' : ''}" onclick="prSet({timed: true})">On a dip</button></div>` : ''}
+    <div class="pr-now">${a.practice && a.on ? (now ? `Right now it would buy: <b>${esc(now.label)}</b>, ${esc(now.style)} (in the replay ${now.check.win_rate}% won, ${pct(now.check.avg_pct)} a trade after fees).` : `Waiting: ${a.p_setup === 'best' ? 'none of the setups it can practice is showing' : esc((c.practice_options.find(o => o.id === a.p_setup) || {}).label || '') + ' isn\'t showing'} on ${base}'s hourly chart. It checks every hour.`) : 'Off. Switch it on to let the coach trade for practice.'}</div>
+    <div class="cc-rec" style="margin-top:10px"><div>Practice trades<b>${pr.n || 0}</b>closed</div><div>Won<b>${pr.n ? pr.win_rate + '%' : '—'}</b>after both fees</div><div>Practice P&amp;L<b class="${cls(pr.usd)}">${pr.n ? usd(pr.usd, true) : '—'}</b>paper</div></div>
+    ${(r.practice_recent || []).map(t => `<div class="cc-m"><b>${esc((t.symbol || '').split('-')[0])}</b> <span class="${cls(t.pnl_usd)}">${usd(t.pnl_usd, true)} (${pct(t.pnl_pct)})</span> <span class="mut">· held ${t.held_h} h · ${esc(t.exit || '')}</span></div>`).join('')}
+    <div class="sub mut" style="font-size:12px;margin-top:6px">Practice trades show on this tab tagged <b>Practice</b>, and you can close them any time. They never count as "learned": that still takes profit after fees on unseen data.</div>`;
+}
+async function prSet(ch) {
+  if (CC.busy || !CC.v || !CC.v.coin) return; CC.busy = true;
+  const a = CC.v.coin.auto;
+  try { await post('/api/coach/auto', {key: QT.key, on: ch.on ?? a.on, preset: ch.preset || a.preset, timed: ch.timed ?? a.timed,
+          practice: ch.practice ?? a.practice, p_setup: ch.p_setup || a.p_setup, p_style: ch.p_style || a.p_style}); await renderCoach(); }
+  catch (e) { $('qtMsg').textContent = '⚠ ' + e.message; $('qtMsg').className = 'qt-msg err'; }
+  finally { CC.busy = false; }
 }
 function ccLearn(v) {
   const st = v.study, r = v.records;
   $('ccRerun').disabled = v.running;
   const rec = ['you', 'strategy', 'coach'].map(w => { const x = r.by_who[w] || {n: 0};
-    return `<div>${{you: 'Your trades', strategy: 'Bot strategy', coach: 'Coach'}[w]}<b class="${cls(x.usd)}">${x.n ? usd(x.usd, true) : '—'}</b>${x.n ? x.n + ' closed · ' + x.win_rate + '% won' : 'none closed yet'}</div>`; }).join('');
+    return `<div>${{you: 'Your trades', strategy: 'Bot strategy', coach: 'Coach (incl. practice)'}[w]}<b class="${cls(x.usd)}">${x.n ? usd(x.usd, true) : '—'}</b>${x.n ? x.n + ' closed · ' + x.win_rate + '% won' : 'none closed yet'}</div>`; }).join('');
   if (!st || !st.setups) { $('ccLearn').innerHTML = `<div class="cc-rec">${rec}</div><div class="empty">${v.running ? 'Replaying six months of hourly candles…' : (st && st.error) || 'No study yet.'}</div>`; return; }
   const sty = CC.style || 'flip', S = st.styles[sty], bw = st.best_win_rate;
   const ent = CC.entry || (v.coin && v.coin.auto.timed ? 'timed' : 'market'), key = sty + (ent === 'timed' ? '@t' : '');
