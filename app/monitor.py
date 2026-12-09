@@ -69,9 +69,9 @@ class Monitor:
 
     def _auto_pause(self, why: str) -> None:
         if not self.e.paused:
-            self.e.set_paused(True)
+            self.e.set_paused(True, f"auto-paused: {why}")
         self.e.store.event(f"AUTO-PAUSE: {why}. Review, then resume from the dashboard.", "warn")
-        self.e.notify(f"⏸ TradeBot auto-paused: {why}.\nExits keep running. Resume from the dashboard when ready.")
+        self.e.notify(f"⏸ TradeBot auto-paused: {why}.\nExits keep running. Turn Auto trade back on from the dashboard when ready.")
 
     # ── daily summary ──
     def daily_summary(self) -> None:

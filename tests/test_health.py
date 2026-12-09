@@ -21,12 +21,15 @@ def test_health_lists_what_needs_attention(tmp_path):
         assert st["overall"] in ("ok", "act", "bad") and {"buys_today", "sells_today", "open_positions"} <= set(st)
         assert all(i["level"] in ("bad", "act", "info") for i in st["items"])
 
-        c.post("/api/pause", headers=h)
+        c.post("/api/pause", headers=h)                    # you turned Auto trade off: a note, not an alarm
         st = status(c, h)
-        paused = [i for i in st["items"] if i["text"].startswith("Paused")]
-        assert paused and paused[0]["go"] == "controls" and st["overall"] in ("act", "bad") and st["paused"]
+        off = [i for i in st["items"] if i["text"].startswith("Auto trade is off")]
+        assert off and off[0]["level"] == "info" and st["paused"]
+        eng.set_paused(True, "auto-paused: equity is 9.0% below its peak (limit 8%)")
+        off = [i for i in status(c, h)["items"] if i["text"].startswith("Auto trade is off")]
+        assert off and off[0]["level"] == "act" and off[0]["go"] == "autoCard" and "below its peak" in off[0]["text"]
         c.post("/api/resume", headers=h)
-        assert not any(i["text"].startswith("Paused") for i in status(c, h)["items"])
+        assert not any(i["text"].startswith("Auto trade is off") for i in status(c, h)["items"])
 
         (tmp_path / "deploy-status.json").write_text(json.dumps({"waiting": [{"sha": "a" * 40}, {"sha": "b" * 40}]}))
         upd = [i for i in status(c, h)["items"] if i["go"] == "updCard"]

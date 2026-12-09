@@ -51,7 +51,7 @@ def _guard(engine) -> None:
         raise QuickTradeError("Quick trade only places paper orders for now. Real-money manual orders are switched "
                               "off until you turn them on.")
     if engine.store.get("killed", False):
-        raise QuickTradeError("the kill switch was used: press Resume on the Overview first")
+        raise QuickTradeError("the kill switch was used: turn Auto trade back on (Overview or Trade tab) first")
 
 
 def _usd(engine, s: SymbolCfg) -> float:

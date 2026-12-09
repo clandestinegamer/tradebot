@@ -172,7 +172,7 @@ def _regime_gate(engine, s, strat) -> dict | None:
 def _gates(engine, s, strat) -> list[dict]:
     gates = []
     if engine.paused or engine.store.get("killed", False):
-        gates.append({"label": "Bot paused", "ok": False, "detail": "Press Resume on the Overview to trade again.",
+        gates.append({"label": "Auto trade is off", "ok": False, "detail": "Turn Auto trade on (Overview or Trade tab) to trade again.",
                       "gap_pct": None})
     try:
         g = _regime_gate(engine, s, strat)
