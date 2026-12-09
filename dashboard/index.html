@@ -959,7 +959,7 @@ function qtShow(b) {
   $('qtFills').innerHTML = b.fills.length ? b.fills.map(f => `<div class="qt-fill"><span class="tag ${f.side}">${f.side}</span><span><span class="tag who${f.who === 'you' ? '' : ' bot'}">${CC_WHO[f.who] || 'Bot'}</span>${qtQty(f.qty)} ${esc(f.symbol.split('-')[0])} @ ${qtPx(f.price)}</span>
     <b class="${f.pnl_usd == null ? '' : cls(f.pnl_usd)}" style="font-variant-numeric:tabular-nums">${f.pnl_usd == null ? usd(f.usd) : usd(f.pnl_usd, true)}</b>
     <span class="sub">${when(f.ts)} · fee ${usd(f.fee_usd)}${f.pnl_usd == null ? '' : ' · profit after both fees'}${f.mode === 'paper' ? ' · paper' : ''}</span></div>`).join('')
-    : '<div class="empty">Nothing yet. Pick an amount and tap Buy.</div>';
+    : `<div class="empty" style="text-align:left">No buys or sells yet, from you or the bot. Every paper trade on these coins (yours, the strategy's and the coach's) shows here once it happens.${(b.quiet || []).length ? '<br><br>Why the bot hasn\'t bought:' + b.quiet.map(q => `<br>• <b>${esc(q.symbol.split('-')[0])}</b>: ${esc(q.why)}`).join('') : ''}</div>`;
   if (switched || !CC.ts || Date.now() - CC.ts > 30000) renderCoach().catch(() => {});
   if (switched) { $('qtAmt').value = ''; QT.preset = null; if (QT.type === 'limit') qtLimitDefault(); }
   if (QT.preset != null) qtSetPreset(QT.preset, true);
@@ -1054,7 +1054,10 @@ async function qtCancel(side) {
 setInterval(() => { if (SID && $('app').style.display !== 'none' && document.querySelector('nav button.on').dataset.t === 'trade' && !document.hidden) renderQuick().catch(() => {}); }, 3000);
 
 // ── Trade coach (Trade tab): /api/coach, app/coach.py. Studies setups, learns what paid after fees, can trade on paper. ──
-const CC = {ts: 0, v: null, busy: false, style: null};
+const CC = {ts: 0, v: null, busy: false, style: null, entry: null};
+const ccBe = b => b == null ? "can't pay: target under the fees" : 'needs ' + b + '%';
+const ccHold = h => h >= 48 ? Math.round(h / 24) + ' days' : h >= 1 ? h + ' h' : Math.round(h * 60) + ' min';
+const ccMini = x => x && x.n ? `<b style="color:var(--txt)">${x.win_rate}% win</b>, <span class="${cls(x.avg_pct)}">${pct(x.avg_pct)}</span>` : '—';
 const CC_WHO = {you: 'You', coach: 'Coach', strategy: 'Bot'};
 const ccWr = s => s && s.n ? `${s.win_rate}% win` : 'no trades';
 function ccPlain(v) {   // the coin's chart right now, in words
@@ -1072,12 +1075,14 @@ async function renderCoach() {
   $('ccSub').textContent = v.running ? 'studying…' : st ? 'paper · learned from ' + (st.coins || []).length + ' coins' : '';
   if (c) {
     const ms = c.matches.map(m => `<div class="cc-m"><b>${esc(m.label)}</b> <span class="cc-pass${m.passes && !m.vetoed ? ' ok' : ''}">${m.vetoed ? 'your trades vetoed it' : m.passes ? 'learned · ' + esc(m.style_label) : 'not learned'}</span><br>
-      <span class="mut">${Object.entries(m.styles || {}).map(([k, x]) => `${esc(v.styles[k].label)}: <b style="color:var(--txt)">${x.n ? x.win_rate + '% win' : '—'}</b>${x.n ? ` (needs ${st.styles[k].break_even_win_rate}%), <span class="${cls(x.avg_pct)}">${pct(x.avg_pct)}</span> a trade after fees` : ''}`).join(' · ')}</span></div>`).join('');
-    const a = c.auto, last = c.last;
+      <span class="mut">${Object.entries(m.styles || {}).map(([k, x]) => `${esc(v.styles[k].label)} (${ccBe(st.styles[k].break_even_win_rate)}): market ${ccMini(x.market)}${x.timed ? ` · timed ${ccMini(x.timed)}` : ''}`).join('<br>')}<br>a trade after fees</span></div>`).join('');
+    const a = c.auto, last = c.last, arm = c.armed;
     const auto = v.mode !== 'paper' ? '<div class="cc-auto mut" style="font-size:13px">The coach only trades the paper account. It is off in live mode.</div>' :
       `<div class="cc-auto"><label class="switch"><span>Let the coach trade ${base} here</span><input type="checkbox" ${a.on ? 'checked' : ''} onchange="ccAuto(this.checked)"></label>
+      ${c.limit_ok ? `<div class="cc-pre">Buys <button class="${a.timed ? '' : 'on'}" onclick="ccAuto(${a.on}, ${a.preset}, false)">At market</button><button class="${a.timed ? 'on' : ''}" onclick="ccAuto(${a.on}, ${a.preset}, true)">On a dip · ${v.rules.fast_seconds} s checks</button></div>` : ''}
       <div class="cc-pre">Each buy uses ${v.rules.presets.map(p => `<button class="${a.preset === p ? 'on' : ''}" onclick="ccAuto(${a.on}, ${p})">${p}%</button>`).join('')} of cash</div>
-      <div class="sub mut" style="font-size:12px;margin-top:8px;line-height:1.45">Checks once an hour. Buys at market only when a <b>learned</b> setup shows, trades it the way that paid (${Object.values(v.styles).map(x => esc(x.label) + ' ' + x.take_pct + '% / ' + x.stop_pct + '%').join(', ')}: target / stop), and sells at the time limit if neither is hit. Its trades show up here and you can close them any time.${st && !st.learned.length ? ' <b style="color:var(--warn)">No setup has paid after fees yet, so switched on it would sit out.</b>' : ''}</div>
+      <div class="sub mut" style="font-size:12px;margin-top:8px;line-height:1.45">Checks once an hour. ${a.timed ? `When a <b>learned</b> setup shows, it doesn't buy right away: for up to ${v.rules.arm_min} min it checks the 1-minute chart every ${v.rules.fast_seconds} s and, on a short dip, places a limit buy ${v.rules.limit_under}% under the price at the lower maker fee. No fill in ${v.rules.reprice_min} min: it waits for the next dip. No fill in the hour: it skips that signal. It` : 'Buys at market only when a <b>learned</b> setup shows, and'} trades it the way that paid (${Object.values(v.styles).map(x => esc(x.label) + ' ' + x.take_pct + '% / ' + x.stop_pct + '%').join(', ')}: target / stop), and sells at the time limit if neither is hit. Its trades show up here and you can close them any time.${st && !st.learned.length ? ' <b style="color:var(--warn)">No setup has paid after fees yet, so switched on it would sit out.</b>' : ''}</div>
+      ${arm ? `<div class="sub" style="font-size:12px;margin-top:6px;color:var(--acc)">Armed: looking for a dip until ${new Date(arm.until * 1000).toLocaleTimeString(LOC, {hour: '2-digit', minute: '2-digit'})}${c.order ? ' · limit buy resting' : ''}${v.fast_tick ? ` · last 45-second check ${Math.max(0, Math.round(Date.now() / 1000 - v.fast_tick))} s ago` : ''}</div>` : ''}
       ${last ? `<div class="sub" style="font-size:12px;margin-top:6px">Last check ${when(new Date(last.ts * 1000).toISOString())}: ${esc(last.did)}, ${esc(last.why)}</div>` : ''}</div>`;
     $('ccBody').innerHTML = `<div class="mut" style="font-size:13px">What ${base}'s hourly chart looks like now</div>${ccPlain(c)}
       <div class="cc-verdict ${c.tone}">${esc(c.verdict)}</div>${ms}${auto}`;
@@ -1091,14 +1096,16 @@ function ccLearn(v) {
     return `<div>${{you: 'Your trades', strategy: 'Bot strategy', coach: 'Coach'}[w]}<b class="${cls(x.usd)}">${x.n ? usd(x.usd, true) : '—'}</b>${x.n ? x.n + ' closed · ' + x.win_rate + '% won' : 'none closed yet'}</div>`; }).join('');
   if (!st || !st.setups) { $('ccLearn').innerHTML = `<div class="cc-rec">${rec}</div><div class="empty">${v.running ? 'Replaying six months of hourly candles…' : (st && st.error) || 'No study yet.'}</div>`; return; }
   const sty = CC.style || 'flip', S = st.styles[sty], bw = st.best_win_rate;
-  const rows = st.setups.filter(s => s.style === sty).sort((a, b) => (b.passes - a.passes) || ((b.check.avg_pct ?? -99) - (a.check.avg_pct ?? -99)));
+  const ent = CC.entry || (v.coin && v.coin.auto.timed ? 'timed' : 'market'), key = sty + (ent === 'timed' ? '@t' : '');
+  const rows = st.setups.filter(s => s.style === key).sort((a, b) => (b.passes - a.passes) || ((b.check.avg_pct ?? -99) - (a.check.avg_pct ?? -99)));
   const mine = r.by_setup || {};
   $('ccLearn').innerHTML = `<div class="cc-rec">${rec}</div>
     <div style="font-size:13.5px;line-height:1.5;margin-bottom:8px">Replayed <b>${st.coins.length} coins</b> hour by hour (${esc(st.from)} to ${esc(st.to)}), buying ${new Set(st.setups.map(s => s.setup)).size} setups and selling each one ${Object.keys(st.styles).length} ways, with a ${st.fee_pct}% fee each way. Learned on the months before ${esc(st.split)}, then checked on the months after, which it hadn't seen.
     <b>${st.learned.length ? st.learned.length + ' combination' + (st.learned.length > 1 ? 's' : '') + ' paid after fees in both.' : 'Nothing paid after fees in both.'}</b></div>
     ${ccRoad(v)}
     <div class="cc-pre" style="margin:10px 0 4px">${Object.entries(st.styles).map(([k, x]) => `<button class="${k === sty ? 'on' : ''}" onclick="CC.style='${k}';ccLearn(CC.v)">${esc(x.label)}</button>`).join('')}</div>
-    <div class="sub mut" style="font-size:12.5px;margin-bottom:4px">${esc(S.label)}: ${esc(S.blurb)}. Sells after ${S.max_hold_h / 24} days if neither is hit. Needs <b style="color:var(--txt)">${S.break_even_win_rate}%</b> wins to break even.</div>
+    ${st.maker_fee_pct != null ? `<div class="cc-pre" style="margin:0 0 6px">Entry <button class="${ent === 'market' ? 'on' : ''}" onclick="CC.entry='market';ccLearn(CC.v)">Market buy</button><button class="${ent === 'timed' ? 'on' : ''}" onclick="CC.entry='timed';ccLearn(CC.v)">Timed dip (limit)</button></div>` : ''}
+    <div class="sub mut" style="font-size:12.5px;margin-bottom:4px">${esc(S.label)}: ${esc(S.blurb)}. Sells after ${ccHold(S.max_hold_h)} if neither is hit. ${ent === 'timed' ? `Bought with a limit ${st.dip_pct}% under the signal at the ${st.maker_fee_pct}% maker fee; skipped if the next hour doesn't dip that far. ` : ''}Needs <b style="color:var(--txt)">${ent === 'timed' ? S.break_even_timed : S.break_even_win_rate}%</b> wins to break even.</div>
     ${rows.map(s => `<div class="cc-row"><span>${esc(s.label)} <span class="cc-pass${s.passes ? ' ok' : ''}">${s.passes ? 'learned' : s.setup === 'any' ? 'baseline' : '✗'}</span></span>
       <b class="${cls(s.check.avg_pct)}">${s.check.n ? pct(s.check.avg_pct) : '—'}</b><b>${s.check.n ? s.check.win_rate + '%' : '—'}</b>
       <span class="sub">Before: ${s.learn.n} trades, ${ccWr(s.learn)}, ${pct(s.learn.avg_pct)} avg · after: ${s.check.n} trades. ${esc(s.why)}${mine[s.setup] ? ` Real trades in this setup: ${mine[s.setup].all.n}, ${usd(mine[s.setup].all.usd, true)}.` : ''}</span></div>`).join('')}
@@ -1123,14 +1130,14 @@ function ccRoad(v) {   // progress toward the 90% goal, over every round the coa
     <p>${bd.reached ? `<b class="up">Reached:</b> ${bp.win}% of trades won and it made ${pct(bp.avg)} a trade after fees (${esc(bp.label)}, ${esc(bp.plan_label)}).`
       : bp ? `<b>Best that also pays after fees: ${bp.win}% win</b>, ${pct(bp.avg)} a trade (${esc(bp.label)}, ${esc(bp.plan_label)}). Not at ${g}% yet.`
       : `<b>Best that also pays after fees: none yet.</b>`}</p>
-    ${ba && !(bp && ba.win === bp.win) ? `<p class="mut">Highest win rate of any kind: <b style="color:var(--txt)">${ba.win}%</b> (${esc(ba.label)}, ${esc(ba.plan_label)}), but it lost <span class="dn">${pct(ba.avg)}</span> a trade, because it needs ${ba.break_even}% wins to break even.</p>` : ''}
+    ${ba && !(bp && ba.win === bp.win) ? `<p class="mut">Highest win rate of any kind: <b style="color:var(--txt)">${ba.win}%</b> (${esc(ba.label)}, ${esc(ba.plan_label)}), but it lost <span class="dn">${pct(ba.avg)}</span> a trade, because ${ba.break_even == null ? 'its target is smaller than the fees' : `it needs ${ba.break_even}% wins to break even`}.</p>` : ''}
     ${spark}
     <p class="mut" style="font-size:12px">Keeps learning on its own: every ${v.rules.ttl_h} h it studies the newest candles, tries ${'40'} new ways to sell and re-tests the best so far${next != null ? ` (next round in about ${next} h)` : ''}. It never loosens the test to reach ${g}%: a win means profit after both fees, on months it hadn't seen.</p></div>`;
 }
-async function ccAuto(on, preset) {
+async function ccAuto(on, preset, timed) {
   if (CC.busy) return; CC.busy = true;
-  const a = CC.v && CC.v.coin ? CC.v.coin.auto : {preset: 25};
-  try { await post('/api/coach/auto', {key: QT.key, on, preset: preset || a.preset}); await renderCoach(); }
+  const a = CC.v && CC.v.coin ? CC.v.coin.auto : {preset: 25, timed: false};
+  try { await post('/api/coach/auto', {key: QT.key, on, preset: preset || a.preset, timed: timed == null ? a.timed : timed}); CC.entry = null; await renderCoach(); }
   catch (e) { $('qtMsg').textContent = '⚠ ' + e.message; $('qtMsg').className = 'qt-msg err'; }
   finally { CC.busy = false; }
 }

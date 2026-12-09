@@ -136,3 +136,16 @@ def test_board_lists_coin_position_orders_and_fills():
     assert b["position"]["manual"] and b["orders"][0]["side"] == "sell"
     assert b["fills"] and b["fills"][0]["side"] == "BUY"
     assert b["fees"]["taker_pct"] > b["fees"]["maker_pct"] > 0
+
+
+def test_trade_tab_lists_strategy_trades_and_says_why_when_there_are_none():
+    eng, sym, _ = setup()
+    b = qt.board(eng, sym.key)
+    assert b["fills"] == [] and "hasn't seen a buy setup" in b["quiet"][0]["why"]
+    eng.store.add_signal(sym.key, "BUY", "breakout", "blocked by market regime: BTC under its 50-day average", {})
+    assert "blocked by market regime" in qt.board(eng, sym.key)["quiet"][0]["why"]
+    from tests.test_maker import buy_signal
+    eng.cfg.execution.maker_orders = False
+    buy_signal(eng, sym, 100.0)                        # a strategy buy, not a Trade-tab tap
+    b = qt.board(eng, sym.key)
+    assert b["fills"] and b["fills"][0]["who"] == "strategy" and b["fills"][0]["side"] == "BUY" and b["quiet"] == []

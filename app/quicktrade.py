@@ -89,6 +89,25 @@ def _price(engine, s: SymbolCfg) -> float | None:
         return engine.last_prices.get(s.key)
 
 
+def _why_quiet(engine, cs: list[SymbolCfg]) -> list[dict]:
+    """No trades to list yet: say per coin what the bot's last buy decision was, in its own words."""
+    last: dict[str, dict] = {}
+    for sg in engine.store.signals(300):
+        if sg["key"] in {c.key for c in cs} and sg["key"] not in last:
+            last[sg["key"]] = sg
+    out = []
+    for c in cs:
+        sg = last.get(c.key)
+        if not c.enabled:
+            why = "switched off in the watchlist"
+        elif sg:
+            why = f"last buy signal {sg['ts'][:16].replace('T', ' ')} UTC: {sg['outcome']}"
+        else:
+            why = "its strategy hasn't seen a buy setup yet"
+        out.append({"symbol": c.symbol, "strategy": c.strategy, "why": why})
+    return out
+
+
 def _who(reason: str) -> str:
     """Who placed a trade: you (Trade tab), the coach (Trade tab, on autopilot) or the strategy."""
     from .coach import COACH_TAG
@@ -138,7 +157,7 @@ def board(engine, key: str | None = None) -> dict:
                           "price": t["price"], "usd": t["qty"] * t["price"], "fee_usd": t["fee_krw"] / fx_t,
                           "pnl_usd": None if t["pnl_krw"] is None else t["pnl_krw"] / fx_t, "mode": t["mode"],
                           "reason": t["reason"], "who": _who(t.get("reason") or "")})
-            if len(fills) >= 12:
+            if len(fills) >= 20:
                 break
     held = {p.key for p in engine.store.positions()}
     return {
@@ -151,11 +170,13 @@ def board(engine, key: str | None = None) -> dict:
         "limit_ok": bool(getattr(engine.ex, "maker_supported", lambda _s: False)(s)),
         "min_usd": engine.cfg.risk.min_order_krw / fx, "presets": [25, 50, 75, 100],
         "default_stop_pct": DEFAULT_STOP_PCT, "limit_hours": LIMIT_HOURS, "fills": fills,
+        "quiet": [] if fills else _why_quiet(engine, cs),
     }
 
 
 def buy(engine, key: str, usd: float, kind: str = "market", limit: float | None = None,
-        stop_pct: float = DEFAULT_STOP_PCT, take_pct: float = 0.0, reason: str | None = None) -> dict:
+        stop_pct: float = DEFAULT_STOP_PCT, take_pct: float = 0.0, reason: str | None = None,
+        expires_s: float | None = None) -> dict:
     _guard(engine)
     s = _sym(engine, key)
     if not (0.5 <= stop_pct <= 50):
@@ -192,13 +213,14 @@ def buy(engine, key: str, usd: float, kind: str = "market", limit: float | None 
             fee = engine.cfg.maker_fee_rate(s.market) or engine.cfg.fee_rate(s.market)
             qty = round_qty(usd / (limit * (1 + fee)), s.market)
             now = time.time()
-            order = {"qty": qty, "limit": limit, "price": limit, "placed": now, "expires": now + LIMIT_HOURS * 3600,
+            order = {"qty": qty, "limit": limit, "price": limit, "placed": now,
+                     "expires": now + (expires_s or LIMIT_HOURS * 3600),
                      "bar_id": "", "reason": reason + f" at {_fmt(limit)}", "atr": 0.0, "snapshot": {},
                      "stop_dist": limit * stop_pct / 100, "target_dist": limit * take_pct / 100,
                      "ai_decision": "manual", "ai_reason": "", "manual": True}
             engine._submit_maker(s, "buy", order, fx)
             engine.store.event(f"{s.symbol}: quick-trade limit buy {qty:g} @ {_fmt(limit)} placed "
-                               f"(rests up to {LIMIT_HOURS} h)")
+                               f"(rests up to {round((order['expires'] - now) / 60)} min)")
             return {"ok": True, "message": f"Limit buy placed: {qty:g} {s.symbol} at {_fmt(limit)}"}
         if kind != "market":
             raise QuickTradeError("order type must be market or limit")
