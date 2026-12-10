@@ -60,6 +60,7 @@ class RiskCfg:
     take_profit_atr: float = 0.0   # 0 = no fixed target; the trailing stop handles exits
     trail_atr: float = 3.0         # trailing stop distance below the highest price (0 = off)
     breakeven_r: float = 1.0       # move stop to break-even once up this many R (0 = off)
+    lock_profit_pct: float = 3.0   # Trade-tab / coach / practice buys: stop to break-even after fees once up this % (0 = off)
     min_order_krw: float = 5000
     max_total_risk_pct: float = 5.0   # combined loss if EVERY open stop were hit at once (0 = off)
     partial_r: float = 0.0            # take partial profit once up this many R (0 = off)
@@ -75,7 +76,7 @@ class RiskCfg:
 EDITABLE_RISK = {
     "max_position_pct": (1, 50), "risk_per_trade_pct": (0.1, 5), "max_open_positions": (1, 20),
     "daily_loss_limit_pct": (0.5, 20), "max_trades_per_day": (1, 50), "stop_loss_atr": (0.5, 6),
-    "take_profit_atr": (0, 20), "trail_atr": (0, 10), "breakeven_r": (0, 5),
+    "take_profit_atr": (0, 20), "trail_atr": (0, 10), "breakeven_r": (0, 5), "lock_profit_pct": (0, 20),
     "max_total_risk_pct": (0, 20), "weekend_crypto_mult": (0, 1),
     "partial_r": (0, 10), "partial_pct": (10, 90), "pyramid_r": (0, 10), "pyramid_pct": (10, 100),
 }
