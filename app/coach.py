@@ -214,13 +214,18 @@ def setup_now(engine, s) -> dict:
 # ── replay ──────────────────────────────────────────────────────────
 def simulate(df: pd.DataFrame, mask: np.ndarray, fee: float, stop_pct: float = STOP_PCT,
              take_pct: float = TAKE_PCT, max_hold: int = MAX_HOLD_H, timed: bool = False,
-             buy_fee: float | None = None, dip_pct: float | None = None) -> list[tuple[int, float]]:
+             buy_fee: float | None = None, dip_pct: float | None = None,
+             lock_pct: float = 0.0) -> list[tuple[int, float]]:
     """Buy at the close of every bar where mask is true (one trade at a time). Returns (entry bar, net %).
 
     timed=True is the 45-second entry timing: instead of a market buy at the close, a limit buy rests dip_pct
     under that close during the next hour (live, the coach places it on a short dip, checking every 45 s). It
     pays buy_fee (the maker fee) and fills only if the next candle trades down to it; otherwise the setup is
-    missed. Sells still pay the full fee."""
+    missed. Sells still pay the full fee.
+
+    lock_pct mirrors the live lock-in (risk.lock_profit_pct): once a later candle has traded lock_pct above the
+    fill, the stop moves up to break-even after fees from the next candle on (a candle that both rises and
+    falls is assumed to hit the old stop first)."""
     op, hi, lo, cl = (df[k].to_numpy(float) for k in ("open", "high", "low", "close"))
     bfee = fee if buy_fee is None or not timed else buy_fee
     dip = DIP_PCT if dip_pct is None else dip_pct
@@ -239,6 +244,7 @@ def simulate(df: pd.DataFrame, mask: np.ndarray, fee: float, stop_pct: float = S
         entry = px * (1 + bfee)                    # paid incl. the buy fee
         stop, take = px * (1 - stop_pct / 100), px * (1 + take_pct / 100) if take_pct > 0 else np.inf
         j, exit_px = start, None
+        lock_at = px * (1 + lock_pct / 100) if lock_pct > 0 else np.inf
         while j < n:
             if lo[j] <= stop:                      # both in one candle: assume the stop came first
                 exit_px = min(stop, op[j])           # a gap down fills below the stop
@@ -249,6 +255,8 @@ def simulate(df: pd.DataFrame, mask: np.ndarray, fee: float, stop_pct: float = S
             if j - i >= max_hold:
                 exit_px = cl[j]
                 break
+            if hi[j] >= lock_at:
+                stop = max(stop, px * (1 + fee) / (1 - fee) * 1.002)   # engine.lock_stop
             j += 1
         if exit_px is None:                        # still open at the end of the data: not counted
             break
@@ -278,7 +286,7 @@ def break_even_win_rate(fee: float, stop_pct: float = STOP_PCT, take_pct: float 
 
 
 def study_frames(frames: dict[str, pd.DataFrame], fee: float, extra: list[str] | None = None,
-                 maker_fee: float | None = None) -> dict:
+                 maker_fee: float | None = None, lock_pct: float = 0.0) -> dict:
     """The walk-forward study on {symbol: hourly candles}: every setup × every named style, plus the grid exit
     plans in extra (reported separately under "grid"), each bought two ways: a market buy at the signal, and
     (when maker_fee is given) the timed limit entry ("<plan>@t"). No engine, no network."""
@@ -300,7 +308,7 @@ def study_frames(frames: dict[str, pd.DataFrame], fee: float, extra: list[str] |
                 mask &= f[t].to_numpy(bool)
             for st, sc in plans.items():
                 trades = simulate(df, mask, fee, sc["stop_pct"], sc["take_pct"], sc["max_hold_h"],
-                                  timed=st.endswith(TIMED), buy_fee=maker_fee)
+                                  timed=st.endswith(TIMED), buy_fee=maker_fee, lock_pct=lock_pct)
                 cell = per[(sid, st)]
                 cell["learn"] += [p for i, p in trades if i < cut]
                 cell["check"] += [p for i, p in trades if i >= cut]
@@ -414,7 +422,7 @@ def compute(engine, bars: int = BARS) -> dict:
             errors[s.symbol] = str(ex)[:160]
     fee = fee if fee is not None else 0.012
     explored = engine.store.get(EXPLORED) or {}
-    res = study_frames(frames, fee, next_plans(explored), maker)
+    res = study_frames(frames, fee, next_plans(explored), maker, engine.cfg.risk.lock_profit_pct)
     if frames:
         explored = merge_round(explored, res)
         engine.store.set(EXPLORED, explored)

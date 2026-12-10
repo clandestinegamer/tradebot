@@ -24,6 +24,14 @@ MKT = {"upbit": "Upbit", "binance": "Binance", "coinbase": "Coinbase", "kis_kr":
 QUICK = "Quick trade"   # reason prefix for orders placed from the dashboard's Trade tab (app/quicktrade.py)
 
 
+LOCK_CUSHION = 0.002   # the lock-in stop sits 0.2% above exact break-even, for slippage on the market sell
+
+
+def lock_stop(entry: float, fee_rate: float) -> float:
+    """Sell price that gets back what was paid, both fees included, plus the small cushion."""
+    return entry * (1 + fee_rate) / (1 - fee_rate) * (1 + LOCK_CUSHION)
+
+
 def trailed_stop(pos: Position, price: float, risk, fee_rate: float) -> float:
     """Where the stop should be given the best price seen. Shared by the engine, shadows and the backtester."""
     high = max(pos.highest or pos.avg_price, price)
@@ -31,6 +39,11 @@ def trailed_stop(pos: Position, price: float, risk, fee_rate: float) -> float:
     one_r = pos.avg_price - (pos.initial_stop or pos.stop)
     if risk.breakeven_r > 0 and one_r > 0 and high >= pos.avg_price + risk.breakeven_r * one_r:
         stop = max(stop, pos.avg_price * (1 + 2 * fee_rate))  # break-even after round-trip fees
+    # Trade-tab, coach and practice buys have no ATR, so neither the trail below nor (with a wide % stop) the
+    # +1R rule above ever kicks in. Lock them at break-even after fees once they've been up lock_profit_pct.
+    lock = getattr(risk, "lock_profit_pct", 0.0)
+    if lock > 0 and pos.entry_atr <= 0 and high >= pos.avg_price * (1 + lock / 100):
+        stop = max(stop, lock_stop(pos.avg_price, fee_rate))
     if risk.trail_atr > 0 and pos.entry_atr > 0:
         stop = max(stop, high - risk.trail_atr * pos.entry_atr)
     return stop

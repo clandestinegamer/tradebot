@@ -29,6 +29,7 @@ max_trades_per_day   = 10
 stop_loss_atr        = 2.0    # initial stop-loss distance in ATRs below entry
 trail_atr            = 3.0    # trailing stop: follows the highest price at this many ATRs below (0 = off)
 breakeven_r          = 1.0    # once up 1× the initial risk, move the stop to break-even (0 = off)
+lock_profit_pct      = 3.0    # Trade-tab / coach / practice buys: once up 3%, stop moves to break-even after fees (0 = off)
 take_profit_atr      = 0      # fixed take-profit in ATRs (0 = none — let the trailing stop ride winners)
 min_order_krw        = 1500   # ≈ $1, the Coinbase minimum (Binance needs ~$5 = 7000, Upbit ₩5,000)
 

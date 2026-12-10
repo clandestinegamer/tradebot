@@ -396,3 +396,13 @@ def test_practice_options_and_view(monkeypatch):
     opts = {o["id"]: o for o in v["coin"]["practice_options"]}
     assert opts["any"]["avg_pct"] == -0.5 and opts["up"]["style"] == "swing" and opts["high"]["avg_pct"] is None
     assert v["coin"]["practice_now"][0]["setup"] == "up"
+
+
+def test_simulate_lock_in_sells_at_break_even_instead_of_the_stop():
+    # up 4% then down 10%: without the lock it's a -5% stop, with it the stop sits at break-even after fees
+    path = candles([100, 102, 104, 103, 99, 95, 90], spread=0.0)
+    m = np.array([True] + [False] * 6)
+    (_, plain), = coach.simulate(path, m, fee=0.012)
+    (_, locked), = coach.simulate(path, m, fee=0.012, lock_pct=3.0)
+    assert plain < -6
+    assert abs(locked - ((100 * 1.012 / 0.988 * 1.002 * 0.988) / (100 * 1.012) - 1) * 100) < 1e-9 and locked > 0

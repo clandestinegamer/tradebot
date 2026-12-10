@@ -154,3 +154,31 @@ def test_trade_tab_lists_strategy_trades_and_says_why_when_there_are_none():
     buy_signal(eng, sym, 100.0)                        # a strategy buy, not a Trade-tab tap
     b = qt.board(eng, sym.key)
     assert b["fills"] and b["fills"][0]["who"] == "strategy" and b["fills"][0]["side"] == "BUY" and b["quiet"] == []
+
+
+def test_quick_trade_up_3pct_locks_break_even_after_fees_then_sells_there_not_at_the_5pct_stop():
+    eng, sym, data = setup()
+    qt.buy(eng, sym.key, 1_000_000)
+    pos = eng.store.position(sym.key)
+    fee = eng.cfg.fee_rate(sym.market)
+    data.px = pos.avg_price * 1.02                   # up 2%: not enough to lock in yet
+    eng.fast_check(sym.key, data.px)
+    assert abs(eng.store.position(sym.key).stop - pos.avg_price * 0.95) < 0.2
+    data.px = pos.avg_price * 1.031                  # up 3.1%: stop jumps to break-even after both fees
+    eng.fast_check(sym.key, data.px)
+    be = pos.avg_price * (1 + fee) / (1 - fee) * 1.002
+    assert abs(eng.store.position(sym.key).stop - be) < 1e-6
+    assert any("break-even" in str(e) for e in eng.store.events(50))
+    data.px = pos.avg_price * 0.97                   # drops back: sold at the lock, not ridden down to -5%
+    eng.fast_check(sym.key, data.px)
+    assert eng.store.position(sym.key) is None
+    assert "trailing stop" in eng.store.trades()[0]["reason"]
+
+
+def test_lock_in_off_keeps_the_old_behaviour():
+    eng, sym, data = setup()
+    eng.cfg.risk.lock_profit_pct = 0
+    qt.buy(eng, sym.key, 1_000_000)
+    pos = eng.store.position(sym.key)
+    eng.fast_check(sym.key, pos.avg_price * 1.04)
+    assert abs(eng.store.position(sym.key).stop - pos.stop) < 1e-9
