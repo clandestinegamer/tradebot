@@ -61,6 +61,7 @@ class RiskCfg:
     trail_atr: float = 3.0         # trailing stop distance below the highest price (0 = off)
     breakeven_r: float = 1.0       # move stop to break-even once up this many R (0 = off)
     lock_profit_pct: float = 3.0   # Trade-tab / coach / practice buys: stop to break-even after fees once up this % (0 = off)
+    trail_pct: float = 2.0         # …and after that lock-in, trail this % under the highest price (0 = off)
     min_order_krw: float = 5000
     max_total_risk_pct: float = 5.0   # combined loss if EVERY open stop were hit at once (0 = off)
     partial_r: float = 0.0            # take partial profit once up this many R (0 = off)
@@ -77,6 +78,7 @@ EDITABLE_RISK = {
     "max_position_pct": (1, 50), "risk_per_trade_pct": (0.1, 5), "max_open_positions": (1, 20),
     "daily_loss_limit_pct": (0.5, 20), "max_trades_per_day": (1, 50), "stop_loss_atr": (0.5, 6),
     "take_profit_atr": (0, 20), "trail_atr": (0, 10), "breakeven_r": (0, 5), "lock_profit_pct": (0, 20),
+    "trail_pct": (0, 20),
     "max_total_risk_pct": (0, 20), "weekend_crypto_mult": (0, 1),
     "partial_r": (0, 10), "partial_pct": (10, 90), "pyramid_r": (0, 10), "pyramid_pct": (10, 100),
 }
@@ -94,6 +96,16 @@ class RegimeCfg:
     kis_kr: str = "069500"         # KODEX 200 ETF ≈ KOSPI 200
     kis_us: str = "SPY"
     kis_us_exchange: str = "AMEX"  # SPY trades on NYSE Arca → KIS code AMEX
+
+
+@dataclass
+class AutopilotCfg:
+    """Full control: while Auto trade is ON (paper only), the bot decides every buy and manages every sell."""
+    full_control: bool = False     # (config.toml turns it on) coach trades every watchlist coin (no per-coin switch) and the bot manages
+                                   # the exit of every open position, including your own Trade-tab buys
+    entries: str = "practice"      # "practice" = coach trades its best setup even though none has paid after fees
+                                   # "proven" = only setups that passed the after-fee test
+    preset: int = 25               # % of cash per coach buy on coins you haven't set a size for
 
 
 @dataclass
@@ -293,6 +305,7 @@ class Config:
                                                   "kis_kr": 0.10, "kis_us": 0.25, "etrade": 0.05})
     maker_fees: dict = field(default_factory=lambda: {"coinbase": 0.60})  # % per side for limit orders that rest
     ai: AICfg = field(default_factory=AICfg)
+    autopilot: AutopilotCfg = field(default_factory=AutopilotCfg)
     regime: RegimeCfg = field(default_factory=RegimeCfg)
     execution: ExecutionCfg = field(default_factory=ExecutionCfg)
     correlation: CorrelationCfg = field(default_factory=CorrelationCfg)
@@ -380,6 +393,7 @@ def load_config(path: str | os.PathLike | None = None, env_file: str | None = No
         fees={**Config().fees, **raw.get("fees", {})},
         maker_fees={**Config().maker_fees, **raw.get("maker_fees", {})},
         ai=_section(AICfg, raw.get("ai", {})),
+        autopilot=_section(AutopilotCfg, raw.get("autopilot", {})),
         regime=_section(RegimeCfg, raw.get("regime", {})),
         execution=_section(ExecutionCfg, raw.get("execution", {})),
         correlation=_section(CorrelationCfg, raw.get("correlation", {})),
@@ -439,6 +453,10 @@ def validate(cfg: Config) -> None:
         raise ValueError("live trading cannot use demo data")
     if cfg.signals.vix_action not in ("halve", "block"):
         raise ValueError("signals.vix_action must be 'halve' or 'block'")
+    if cfg.autopilot.entries not in ("practice", "proven"):
+        raise ValueError("autopilot.entries must be 'practice' or 'proven'")
+    if not 1 <= cfg.autopilot.preset <= 100:
+        raise ValueError("autopilot.preset must be 1-100 (% of cash per coach buy)")
     for d in cfg.dca:
         missing = {"symbol", "market", "amount_krw", "every"} - set(d)
         if missing:

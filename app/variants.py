@@ -50,6 +50,7 @@ def variant_config(base, v: dict):
         cfg.symbols = [replace(s, strategy=v.get("strategy", s.strategy),
                                params=dict(v.get("params", {})) if "strategy" in v else {**s.params, **v.get("params", {})})
                        for s in cfg.symbols]
+    cfg.autopilot.full_control = False   # side-by-side accounts compare the strategy rules; the coach trades the main account only
     validate(cfg)
     return cfg
 
