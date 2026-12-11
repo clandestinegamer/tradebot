@@ -81,7 +81,8 @@ class TopupBody(BaseModel):
 
 
 class AutoTradeBody(BaseModel):
-    on: bool
+    on: bool | None = None
+    entries: str | None = None   # full control buys: "practice" | "proven"
 
 
 class KillBody(BaseModel):
@@ -746,7 +747,15 @@ def build_app(cfg: Config | None = None, engine: Engine | None = None, run_loop:
     def autotrade(body: AutoTradeBody):
         """The dashboard's Auto trade switch. Off = no new bot trades (exits still run). Paper or live alike:
         this only ever stops buying, it never places an order."""
-        if body.on:
+        if body.entries is not None:
+            if body.entries not in ("practice", "proven"):
+                raise HTTPException(400, "entries must be practice or proven")
+            store.set("autopilot_entries", body.entries)
+            store.event("Full control buys: " + ("practice (the coach trades its best setup, paper)"
+                                                 if body.entries == "practice" else "only setups that paid after fees"))
+        if body.on is None:
+            pass
+        elif body.on:
             store.set("killed", False)
             engine.set_paused(False)
         elif not engine.paused:

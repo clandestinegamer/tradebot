@@ -46,6 +46,9 @@ def trailed_stop(pos: Position, price: float, risk, fee_rate: float) -> float:
     lock = getattr(risk, "lock_profit_pct", 0.0)
     if lock > 0 and pos.entry_atr <= 0 and price >= pos.avg_price * (1 + lock / 100):
         stop = max(stop, lock_stop(pos.avg_price, fee_rate))
+        trail = getattr(risk, "trail_pct", 0.0)
+        if trail > 0:   # past the lock-in, follow the price up so a bigger gain isn't given back down to break-even
+            stop = max(stop, high * (1 - trail / 100))
     if risk.trail_atr > 0 and pos.entry_atr > 0:
         stop = max(stop, high - risk.trail_atr * pos.entry_atr)
     return stop
@@ -138,9 +141,24 @@ class Engine:
         self.store.event(f"Auto trade OFF ({why}): no new bot buys, stops and targets still protect open positions"
                          if v else "Auto trade ON: the bot is scanning and can open trades again")
 
+    @property
+    def full_control(self) -> bool:
+        """Auto trade ON with [autopilot] full_control, paper only: the bot makes every buy and manages every sell."""
+        return (self.cfg.autopilot.full_control and self.ex.mode == "paper"
+                and not self.paused and not self.store.get("killed", False))
+
+    @property
+    def autopilot_entries(self) -> str:
+        """"practice" or "proven": what the coach may buy under full control (dashboard choice wins over config)."""
+        v = self.store.get("autopilot_entries")
+        return v if v in ("practice", "proven") else self.cfg.autopilot.entries
+
     def auto_trade(self) -> dict:
         killed = bool(self.store.get("killed", False))
         return {"on": not self.paused and not killed, "killed": killed,
+                "full_control": self.full_control, "full_control_set": self.cfg.autopilot.full_control,
+                "entries": self.autopilot_entries, "paper": self.ex.mode == "paper",
+                "lock_pct": self.cfg.risk.lock_profit_pct, "trail_pct": self.cfg.risk.trail_pct,
                 "why": self.store.get("paused_why") or ("" if not self.paused else "paused"),
                 "since": self.store.get("paused_at"), "loop_seconds": self.cfg.loop_seconds,
                 "coins": sum(1 for s in self.cfg.symbols if s.enabled and not self.paused_reason(s))}
@@ -396,8 +414,9 @@ class Engine:
             self.store.set(f"filtered_bar:{s.key}", bar_id)  # log each filtered setup once per candle
             self.store.add_signal(s.key, "BUY", sig.reason, "filtered", sig.snapshot)
             self.shadow.record(s, "filtered", sig, price, bar_id, "filtered")
-        if sig.action == "SELL" and pos and self.is_manual(s.key):
-            pass   # your own quick-trade position: you decide when it's sold (stop / take-profit still run)
+        if sig.action == "SELL" and pos and self.is_manual(s.key) and not self._adopted(s.key):
+            pass   # your own quick-trade position: you decide when it's sold (stop / take-profit still run),
+                   # unless full control is on; coach trades always follow their own studied exit plan
         elif sig.action == "SELL" and pos:
             if self._maker_exit_on(s):
                 self._place_maker_sell(s, pos, price, fx, sig.reason)
@@ -608,6 +627,14 @@ class Engine:
 
     def _manual_order(self, key: str) -> bool:
         return bool((self.pending_order(key) or {}).get("manual"))
+
+    def _adopted(self, key: str) -> bool:
+        """Full control takes over the exit of your own Trade-tab buys: the strategy's sell signals close them too.
+        Coach buys keep the exit plan the coach studied (stop, target, lock-in, trail, time limit)."""
+        if not self.full_control:
+            return False
+        o = self.store.get(f"coach:open:{key}") or {}
+        return o.get("who") != "coach"
 
     def is_manual(self, key: str) -> bool:
         """Opened from the Trade tab: only its stop-loss / take-profit sell it, not the strategy's exit signal."""

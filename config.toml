@@ -30,6 +30,7 @@ stop_loss_atr        = 2.0    # initial stop-loss distance in ATRs below entry
 trail_atr            = 3.0    # trailing stop: follows the highest price at this many ATRs below (0 = off)
 breakeven_r          = 1.0    # once up 1× the initial risk, move the stop to break-even (0 = off)
 lock_profit_pct      = 3.0    # Trade-tab / coach / practice buys: once up 3%, stop moves to break-even after fees (0 = off)
+trail_pct            = 2.0    # …and from then on the stop trails 2% under the highest price (0 = off)
 take_profit_atr      = 0      # fixed take-profit in ATRs (0 = none — let the trailing stop ride winners)
 min_order_krw        = 1500   # ≈ $1, the Coinbase minimum (Binance needs ~$5 = 7000, Upbit ₩5,000)
 
@@ -106,6 +107,15 @@ etrade  = "SPY"               # S&P 500 ETF (E*TRADE symbols; history from Yahoo
 kis_kr  = "069500"            # KODEX 200 ETF (tracks KOSPI 200)
 kis_us  = "SPY"               # S&P 500 ETF
 kis_us_exchange = "AMEX"      # SPY trades on NYSE Arca = KIS code AMEX
+
+[autopilot]                   # full control (paper only): while Auto trade is ON the bot makes every buy and sell itself
+full_control = true           # coach trades every watchlist coin (no per-coin switch needed) and the bot manages the exit
+                              # of every open position, your own Trade-tab buys included (trail, lock-in, trend-reversal sells)
+entries = "practice"          # "practice" = coach buys its best setup even though none has paid after fees yet
+                              # "proven"   = only setups that passed the after-fee test (today: none, so it waits)
+preset = 25                   # % of cash per coach buy on coins you haven't set a size for
+cut_on_reversal = true        # sell a losing coach/practice trade once the hourly trend turns down after the buy
+                              # (20h average crosses under the 50h) instead of waiting for the -5% stop
 
 [ai]
 enabled    = true             # Claude reviews every BUY before it is placed (it can only veto)
