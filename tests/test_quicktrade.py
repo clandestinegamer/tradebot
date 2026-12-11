@@ -182,3 +182,16 @@ def test_lock_in_off_keeps_the_old_behaviour():
     pos = eng.store.position(sym.key)
     eng.fast_check(sym.key, pos.avg_price * 1.04)
     assert abs(eng.store.position(sym.key).stop - pos.stop) < 1e-9
+
+
+def test_lock_in_never_arms_from_an_old_high_and_sells_at_a_loss():
+    # Dec 10: a practice BTC buy had peaked at +3.1% before the lock-in was deployed. On the first check
+    # after the update, the stored high armed the lock and the stop jumped above the price: sold at -2.8%.
+    eng, sym, data = setup()
+    qt.buy(eng, sym.key, 1_000_000)
+    pos = eng.store.position(sym.key)
+    pos.highest = pos.avg_price * 1.031
+    eng.store.save_position(pos)
+    eng.fast_check(sym.key, pos.avg_price * 0.972)
+    p = eng.store.position(sym.key)
+    assert p is not None and p.stop < pos.avg_price
