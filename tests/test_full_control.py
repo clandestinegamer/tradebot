@@ -152,3 +152,67 @@ def test_autotrade_api_sets_entries_without_touching_the_switch():
         r = c.post("/api/autotrade", json={"entries": "proven"}, headers=h).json()
         assert r["entries"] == "proven" and r["on"] and eng.autopilot_entries == "proven"
         assert c.post("/api/autotrade", json={"entries": "yolo"}, headers=h).status_code == 400
+
+
+def _hourly(closes, end=None):
+    import pandas as pd
+    end = pd.Timestamp(end or time.time(), unit="s", tz="UTC").floor("h")
+    df = candles(closes)
+    df.index = pd.date_range(end=end, periods=len(closes), freq="h", tz="UTC")
+    return df
+
+
+def _coach_trade(eng, sym, monkeypatch):
+    monkeypatch.setattr(coach, "start", lambda *a, **k: False)
+    _bad_study(eng)
+    monkeypatch.setattr(coach, "setup_now", lambda e, s, *a: {"ready": True, "tags": ["up"], "setups": ["up"]})
+    coach.autopilot(eng)
+    o = eng.store.get(f"coach:open:{sym.key}")
+    o["opened"] -= 30 * 3600                       # bought 30 hours ago
+    eng.store.set(f"coach:open:{sym.key}", o)
+    return eng.store.position(sym.key)
+
+
+def test_bot_sells_a_losing_coach_trade_once_the_trend_turns_down(monkeypatch):
+    eng, sym, data = full()
+    pos = _coach_trade(eng, sym, monkeypatch)
+    rise_then_fall = [80 + i * 0.25 for i in range(80)] + [100 - i * 0.8 for i in range(25)]
+    df = _hourly(rise_then_fall)
+    assert coach.trend_turn(df)[-30:].tolist().count(1) == 1   # crossed down within the last 30 hours
+    monkeypatch.setattr(eng.data, "candles", lambda s, n: (df, False), raising=False)
+    data.px = pos.avg_price * 1.01                  # trend turned but the trade is up: the lock / trail handle it
+    eng.last_prices[sym.key] = data.px
+    coach.autopilot(eng)
+    assert eng.store.position(sym.key) is not None
+    data.px = pos.avg_price * 0.97                  # losing: the bot cuts it now instead of waiting for -5%
+    eng.last_prices[sym.key] = data.px
+    coach.autopilot(eng)
+    assert eng.store.position(sym.key) is None
+    assert "trend turned down" in eng.store.trades()[0]["reason"]
+    assert eng.store.get(f"coach:last:{sym.key}")["did"] == "sold"
+
+
+def test_no_reversal_cut_when_the_trend_is_still_up_or_full_control_is_off(monkeypatch):
+    eng, sym, data = full()
+    pos = _coach_trade(eng, sym, monkeypatch)
+    up = _hourly([80 + i * 0.25 for i in range(105)])
+    monkeypatch.setattr(eng.data, "candles", lambda s, n: (up, False), raising=False)
+    data.px = pos.avg_price * 0.97
+    eng.last_prices[sym.key] = data.px
+    coach.autopilot(eng)
+    assert eng.store.position(sym.key) is not None
+    df = _hourly([80 + i * 0.25 for i in range(80)] + [100 - i * 0.8 for i in range(25)])
+    monkeypatch.setattr(eng.data, "candles", lambda s, n: (df, False), raising=False)
+    eng.set_paused(True)                            # Auto trade off: only stop / target / time limit
+    coach.autopilot(eng)
+    assert eng.store.position(sym.key) is not None
+
+
+def test_simulate_replays_the_reversal_cut():
+    closes = [100.0] * 3 + [99, 98, 97, 96, 94]
+    path = candles(closes, spread=0.0)
+    m = np.array([True] + [False] * 7)
+    turn = np.array([-1, -1, -1, 1, 0, 0, 0, 0], dtype=np.int8)   # trend turns down at bar 3
+    (_, plain), = coach.simulate(path, m, fee=0.012, take_pct=0, max_hold=100)
+    (i, cut), = coach.simulate(path, m, fee=0.012, take_pct=0, max_hold=100, turn=turn)
+    assert abs(cut - ((99 * 0.988) / (100 * 1.012) - 1) * 100) < 1e-9 and cut > plain

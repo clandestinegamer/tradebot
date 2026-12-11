@@ -114,6 +114,8 @@ full_control = true           # coach trades every watchlist coin (no per-coin s
 entries = "practice"          # "practice" = coach buys its best setup even though none has paid after fees yet
                               # "proven"   = only setups that passed the after-fee test (today: none, so it waits)
 preset = 25                   # % of cash per coach buy on coins you haven't set a size for
+cut_on_reversal = true        # sell a losing coach/practice trade once the hourly trend turns down after the buy
+                              # (20h average crosses under the 50h) instead of waiting for the -5% stop
 
 [ai]
 enabled    = true             # Claude reviews every BUY before it is placed (it can only veto)

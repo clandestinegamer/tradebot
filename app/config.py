@@ -106,6 +106,7 @@ class AutopilotCfg:
     entries: str = "practice"      # "practice" = coach trades its best setup even though none has paid after fees
                                    # "proven" = only setups that passed the after-fee test
     preset: int = 25               # % of cash per coach buy on coins you haven't set a size for
+    cut_on_reversal: bool = True   # sell a losing coach trade once the hourly trend turns down after the buy
 
 
 @dataclass

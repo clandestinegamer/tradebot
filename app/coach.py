@@ -51,7 +51,7 @@ import numpy as np
 import pandas as pd
 
 from .config import is_crypto
-from .indicators import rsi, sma
+from .indicators import ema, rsi, sma
 
 STOP_PCT = 5.0          # the Trade tab's default stop-loss (the "swing" style)
 TAKE_PCT = 10.0
@@ -180,6 +180,15 @@ def frame(df: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
+def trend_turn(df: pd.DataFrame) -> np.ndarray:
+    """Per hourly bar: 1 = the 20-hour EMA just crossed under the 50-hour EMA (trend turned down), -1 = it is
+    back above, 0 = still under. Full control sells a losing coach trade once the trend has turned down since
+    the buy (simulate(turn=...) replays the same rule)."""
+    c = df["close"].astype(float)
+    e20, e50 = ema(c, 20), ema(c, 50)
+    return np.where((e20 < e50) & (e20.shift(1) >= e50.shift(1)), 1, np.where(e20 >= e50, -1, 0)).astype(np.int8)
+
+
 def describe(df: pd.DataFrame) -> dict:
     """The setup at the last candle in df: tags that are true, the numbers behind them, matching setups."""
     f = frame(df)
@@ -215,7 +224,8 @@ def setup_now(engine, s) -> dict:
 def simulate(df: pd.DataFrame, mask: np.ndarray, fee: float, stop_pct: float = STOP_PCT,
              take_pct: float = TAKE_PCT, max_hold: int = MAX_HOLD_H, timed: bool = False,
              buy_fee: float | None = None, dip_pct: float | None = None,
-             lock_pct: float = 0.0, trail_pct: float = 0.0) -> list[tuple[int, float]]:
+             lock_pct: float = 0.0, trail_pct: float = 0.0,
+             turn: np.ndarray | None = None) -> list[tuple[int, float]]:
     """Buy at the close of every bar where mask is true (one trade at a time). Returns (entry bar, net %).
 
     timed=True is the 45-second entry timing: instead of a market buy at the close, a limit buy rests dip_pct
@@ -246,7 +256,7 @@ def simulate(df: pd.DataFrame, mask: np.ndarray, fee: float, stop_pct: float = S
         stop, take = px * (1 - stop_pct / 100), px * (1 + take_pct / 100) if take_pct > 0 else np.inf
         j, exit_px = start, None
         lock_at = px * (1 + lock_pct / 100) if lock_pct > 0 else np.inf
-        top = px
+        top, crossed = px, False
         while j < n:
             if lo[j] <= stop:                      # both in one candle: assume the stop came first
                 exit_px = min(stop, op[j])           # a gap down fills below the stop
@@ -257,6 +267,11 @@ def simulate(df: pd.DataFrame, mask: np.ndarray, fee: float, stop_pct: float = S
             if j - i >= max_hold:
                 exit_px = cl[j]
                 break
+            if turn is not None:                   # engine: the trend turned down since the buy and the trade is losing
+                crossed = (crossed or turn[j] == 1) and turn[j] != -1
+                if crossed and cl[j] < px:
+                    exit_px = cl[j]
+                    break
             top = max(top, hi[j])
             if top >= lock_at:
                 stop = max(stop, px * (1 + fee) / (1 - fee) * 1.002)   # engine.lock_stop
@@ -291,7 +306,8 @@ def break_even_win_rate(fee: float, stop_pct: float = STOP_PCT, take_pct: float 
 
 
 def study_frames(frames: dict[str, pd.DataFrame], fee: float, extra: list[str] | None = None,
-                 maker_fee: float | None = None, lock_pct: float = 0.0, trail_pct: float = 0.0) -> dict:
+                 maker_fee: float | None = None, lock_pct: float = 0.0, trail_pct: float = 0.0,
+                 cut_on_reversal: bool = False) -> dict:
     """The walk-forward study on {symbol: hourly candles}: every setup × every named style, plus the grid exit
     plans in extra (reported separately under "grid"), each bought two ways: a market buy at the signal, and
     (when maker_fee is given) the timed limit entry ("<plan>@t"). No engine, no network."""
@@ -307,6 +323,7 @@ def study_frames(frames: dict[str, pd.DataFrame], fee: float, extra: list[str] |
         cut = int(len(df) * 2 / 3)
         spans.append((str(df.index[0])[:10], str(df.index[cut])[:10], str(df.index[-1])[:10]))
         ready = f["ready"].to_numpy(bool)
+        turn = trend_turn(df) if cut_on_reversal else None
         for sid, _, need in SETUPS:
             mask = ready.copy()
             for t in need:
@@ -314,7 +331,7 @@ def study_frames(frames: dict[str, pd.DataFrame], fee: float, extra: list[str] |
             for st, sc in plans.items():
                 trades = simulate(df, mask, fee, sc["stop_pct"], sc["take_pct"], sc["max_hold_h"],
                                   timed=st.endswith(TIMED), buy_fee=maker_fee, lock_pct=lock_pct,
-                                  trail_pct=trail_pct)
+                                  trail_pct=trail_pct, turn=turn)
                 cell = per[(sid, st)]
                 cell["learn"] += [p for i, p in trades if i < cut]
                 cell["check"] += [p for i, p in trades if i >= cut]
@@ -429,7 +446,7 @@ def compute(engine, bars: int = BARS) -> dict:
     fee = fee if fee is not None else 0.012
     explored = engine.store.get(EXPLORED) or {}
     res = study_frames(frames, fee, next_plans(explored), maker, engine.cfg.risk.lock_profit_pct,
-                       engine.cfg.risk.trail_pct)
+                       engine.cfg.risk.trail_pct, engine.cfg.autopilot.cut_on_reversal)
     if frames:
         explored = merge_round(explored, res)
         engine.store.set(EXPLORED, explored)
@@ -669,9 +686,38 @@ def _time_exit(engine, s, qt) -> bool:
     return True
 
 
+def _reversal_exit(engine, s, qt) -> bool:
+    """Full control: sell a coach trade that is losing once the hourly trend has turned down since the buy
+    (20-hour EMA crossed under the 50-hour), instead of waiting for the stop. True if it sold."""
+    key = s.key
+    pos, mine = engine.store.position(key), _holding_by_coach(engine, key)
+    if not (pos and mine and engine.cfg.autopilot.cut_on_reversal and getattr(engine, "full_control", False)):
+        return False
+    df, forming = engine.data.candles(_hourly(s), 120)
+    df = df.iloc[:-1] if forming else df
+    if len(df) < 60:
+        return False
+    turn = trend_turn(df)
+    since = pd.Timestamp(mine["opened"], unit="s", tz="UTC")
+    idx = df.index if df.index.tz is not None else df.index.tz_localize("UTC")
+    after = turn[np.asarray(idx >= since)]
+    crossed = False
+    for t in after:
+        crossed = (crossed or t == 1) and t != -1
+    price = engine.last_prices.get(key) or engine.data.price(s)
+    if not crossed or not price or price >= pos.avg_price:
+        return False
+    qt.sell(engine, key, 100, reason=f"{qt.QUICK} {COACH_TAG}: trend turned down since the buy "
+                                     f"(20h average crossed under the 50h), cutting the loss")
+    engine.store.set(f"coach:last:{key}", {"ts": time.time(), "did": "sold",
+                                           "why": "trend turned down while the trade was losing"})
+    engine.notify(f"🤖 Trade coach sold {s.symbol} (paper): the trend turned down while the trade was losing.")
+    return True
+
+
 def _auto_one(engine, s, ac: dict, qt) -> None:
     key = s.key
-    if _time_exit(engine, s, qt):
+    if _time_exit(engine, s, qt) or _reversal_exit(engine, s, qt):
         return
     pos = engine.store.position(key)
     mine = _holding_by_coach(engine, key)
