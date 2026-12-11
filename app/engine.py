@@ -41,8 +41,10 @@ def trailed_stop(pos: Position, price: float, risk, fee_rate: float) -> float:
         stop = max(stop, pos.avg_price * (1 + 2 * fee_rate))  # break-even after round-trip fees
     # Trade-tab, coach and practice buys have no ATR, so neither the trail below nor (with a wide % stop) the
     # +1R rule above ever kicks in. Lock them at break-even after fees once they've been up lock_profit_pct.
+    # Armed by the price seen now, not the stored high: a high recorded before the lock was switched on (or
+    # turned up) must not set a stop above today's price, which would sell at once at a loss.
     lock = getattr(risk, "lock_profit_pct", 0.0)
-    if lock > 0 and pos.entry_atr <= 0 and high >= pos.avg_price * (1 + lock / 100):
+    if lock > 0 and pos.entry_atr <= 0 and price >= pos.avg_price * (1 + lock / 100):
         stop = max(stop, lock_stop(pos.avg_price, fee_rate))
     if risk.trail_atr > 0 and pos.entry_atr > 0:
         stop = max(stop, high - risk.trail_atr * pos.entry_atr)
