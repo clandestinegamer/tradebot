@@ -31,6 +31,9 @@ API = {"live": "https://api.etrade.com", "sandbox": "https://apisb.etrade.com"}
 AUTHORIZE = "https://us.etrade.com/e/t/etws/authorize"
 NEW_YORK = ZoneInfo("America/New_York")
 IDLE_RENEW_SECONDS = 100 * 60                  # E*TRADE idles a token after 2 h; renew a bit before
+# quoteStatus values that are live prices. Anything else (DELAYED, CLOSING, EH_CLOSED, …) is not:
+# E*TRADE sends delayed quotes until the account owner signs its real-time market data agreement.
+REALTIME = {"REALTIME", "EH_REALTIME", "INDICATIVE_REALTIME"}
 
 
 class ETradeError(RuntimeError):
@@ -83,6 +86,7 @@ class ETradeClient:
         self._last_used = 0.0
         self._account_key = ""
         self.last_error = ""
+        self.quote_status = ""                     # quoteStatus of the last quote E*TRADE sent
         self._load()
 
     # ── login state ──
@@ -101,7 +105,8 @@ class ETradeClient:
         return {"configured": self.configured, "connected": self.connected, "env": self.env,
                 "expires_utc": (midnight + timedelta(days=1)).astimezone(ZoneInfo("UTC")).isoformat()
                 if self.connected else None,
-                "waiting_for_code": self._request_token is not None, "error": self.last_error}
+                "waiting_for_code": self._request_token is not None, "error": self.last_error,
+                "quote_status": self.quote_status, "realtime": self.quote_status in REALTIME}
 
     def _load(self) -> None:
         if not (self.session_file and self.session_file.exists()):
@@ -225,13 +230,27 @@ class ETradeClient:
         return d
 
     # ── market data ──
-    def _quote_all(self, symbol: str) -> dict:
+    def _quote_data(self, symbol: str) -> dict:
         d = self._call("GET", f"/v1/market/quote/{symbol}.json")
         data = (d.get("QuoteResponse") or {}).get("QuoteData") or []
         if not data:
             msgs = ((d.get("QuoteResponse") or {}).get("Messages") or {}).get("Message") or []
             raise ETradeError(f"{symbol}: no quote ({'; '.join(m.get('description', '') for m in msgs) or 'unknown symbol'})")
-        return data[0].get("All") or {}
+        self.quote_status = str(data[0].get("quoteStatus") or "")
+        return data[0]
+
+    def _quote_all(self, symbol: str) -> dict:
+        return self._quote_data(symbol).get("All") or {}
+
+    def realtime_quote(self, symbol: str) -> tuple[float, float, float, float] | None:
+        """(last, age in seconds, bid, ask) if E*TRADE sent a real-time quote; None if it's delayed."""
+        q = self._quote_data(symbol)
+        if self.quote_status not in REALTIME:
+            return None
+        a = q.get("All") or {}
+        when = float(a.get("timeOfLastTrade") or time.time())
+        return (float(a.get("lastTrade") or 0), max(0.0, time.time() - when),
+                float(a.get("bid") or 0), float(a.get("ask") or 0))
 
     def quote(self, symbol: str) -> tuple[float, float]:
         a = self._quote_all(symbol)
