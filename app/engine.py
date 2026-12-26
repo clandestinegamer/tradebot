@@ -1,6 +1,7 @@
 """The trading loop: data → strategy → filters → risk → AI review → order → log/alert."""
 from __future__ import annotations
 
+from dataclasses import replace
 import logging
 import threading
 import time
@@ -854,7 +855,11 @@ class Engine:
 
     def _trail(self, s: SymbolCfg, pos: Position, price: float) -> None:
         """Raise (never lower) the stop: break-even after +1R, then trail below the highest price."""
-        new_stop = trailed_stop(pos, price, self.cfg.risk, self.cfg.fee_rate(s.market))
+        risk = self.cfg.risk
+        if pos.entry_atr <= 0:   # a coach trade may have its own lock-in level (its sell plan's)
+            from . import coach
+            risk = replace(risk, lock_profit_pct=coach.lock_pct(self, s.key))
+        new_stop = trailed_stop(pos, price, risk, self.cfg.fee_rate(s.market))
         high = max(pos.highest or pos.avg_price, price)
         if new_stop > pos.stop or high > pos.highest:
             if new_stop > pos.stop and pos.stop < pos.avg_price <= new_stop:

@@ -11,6 +11,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 
 from .longterm import is_longterm
+from .usdpnl import usd_results
 
 GOAL_WIN_RATE = 90.0
 RANGES = {"1d": 1, "7d": 7, "30d": 30, "all": None}
@@ -20,9 +21,11 @@ def _usd(krw: float, rate: float) -> float:
     return round(krw / rate, 2) if rate else 0.0
 
 
-def round_trips(trades: list[dict]) -> list[dict]:
-    """Closed swing trades (sells with a P&L), each with its fees and its result before fees."""
+def round_trips(trades: list[dict], usd_krw: float = 0.0) -> list[dict]:
+    """Closed swing trades (sells with a P&L), each with its fees and its result before fees. With usd_krw, trades
+    made in dollars count their dollar result at that one rate, so exchange-rate moves can't flip a win or a loss."""
     out, buys = [], {}
+    results = usd_results(trades) if usd_krw else {}
     for t in trades:
         if is_longterm(t["key"]):
             continue
@@ -34,8 +37,12 @@ def round_trips(trades: list[dict]) -> list[dict]:
         b = buys.get(t["key"]) or {}
         share = min(1.0, t["qty"] / b["qty"]) if b.get("qty") else 0.0
         fees = (t.get("fee_krw") or 0) + (b.get("fee_krw") or 0) * share
-        out.append({"ts": t["ts"], "symbol": t["symbol"], "net_krw": t["pnl_krw"],
-                    "gross_krw": t["pnl_krw"] + fees, "fees_krw": fees})
+        net = t["pnl_krw"]
+        usd = results.get(t.get("id"))
+        if usd:
+            net, fees = usd["net"] * usd_krw, usd["fees"] * usd_krw
+        out.append({"id": t.get("id"), "ts": t["ts"], "symbol": t["symbol"], "net_krw": net,
+                    "gross_krw": net + fees, "fees_krw": fees})
     return out
 
 
@@ -43,14 +50,16 @@ def scorecard(store, equity_krw: float, start_krw: float, usd_krw: float, rng: s
     days = RANGES.get(rng, 7)
     since = "0" if days is None else (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
     trades = store.all_trades()
-    closed = [r for r in round_trips(trades) if r["ts"] >= since]
+    trips = round_trips(trades, usd_krw)
+    closed = [r for r in trips if r["ts"] >= since]
+    net_of = {r["id"]: r["net_krw"] for r in trips}
 
     rows = store.equity_curve(since)
     step = max(1, len(rows) // 240)  # keep the chart light on phones
     pts = rows[::step] + ([rows[-1]] if rows and (len(rows) - 1) % step else [])
     curve = [{"ts": r["ts"], "usd": _usd(r["equity_krw"], usd_krw)} for r in pts]
     marks = [{"ts": t["ts"], "side": t["side"], "symbol": t["symbol"],
-              "pnl_usd": None if t.get("pnl_krw") is None else _usd(t["pnl_krw"], usd_krw)}
+              "pnl_usd": None if t.get("pnl_krw") is None else _usd(net_of.get(t.get("id"), t["pnl_krw"]), usd_krw)}
              for t in trades if t["ts"] >= since and not is_longterm(t["key"])][-60:]
 
     wins = [r["net_krw"] for r in closed if r["net_krw"] > 0]
