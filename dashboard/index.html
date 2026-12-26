@@ -1080,7 +1080,7 @@ async function renderCoach() {
   $('ccSub').textContent = v.running ? 'studying…' : st ? 'paper · learned from ' + (st.coins || []).length + ' coins' : '';
   if (c) {
     const ms = c.matches.map(m => `<div class="cc-m"><b>${esc(m.label)}</b> <span class="cc-pass${m.passes && !m.vetoed ? ' ok' : ''}">${m.vetoed ? 'your trades vetoed it' : m.passes ? 'learned · ' + esc(m.style_label) : 'not learned'}</span><br>
-      <span class="mut">${Object.entries(m.styles || {}).map(([k, x]) => `${esc(v.styles[k].label)} (${ccBe(st.styles[k].break_even_win_rate)}): market ${ccMini(x.market)}${x.timed ? ` · timed ${ccMini(x.timed)}` : ''}`).join('<br>')}<br>a trade after fees</span></div>`).join('');
+      <span class="mut">${Object.entries(m.styles || {}).filter(([k]) => (st.styles || {})[k]).map(([k, x]) => `${esc(v.styles[k].label)} (${ccBe(st.styles[k].break_even_win_rate)}): market ${ccMini(x.market)}${x.timed ? ` · timed ${ccMini(x.timed)}` : ''}`).join('<br>')}<br>a trade after fees</span></div>`).join('');
     const a = c.auto, last = c.last, arm = c.armed;
     const auto = v.mode !== 'paper' ? '<div class="cc-auto mut" style="font-size:13px">The coach only trades the paper account. It is off in live mode.</div>' :
       `<div class="cc-auto"><label class="switch"><span>Let the coach trade ${base} here</span><input type="checkbox" ${a.on ? 'checked' : ''} onchange="ccAuto(this.checked)"></label>

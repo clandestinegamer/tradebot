@@ -520,7 +520,8 @@ def keep_learning(engine) -> None:
 
 def study(engine, refresh: bool = True) -> dict | None:
     res = engine.store.get(KEY)
-    if refresh and (not res or time.time() - res.get("epoch", 0) > TTL):
+    old = bool(res and "styles" in res and set(res["styles"]) != set(STYLES))   # made before a sell plan was added
+    if refresh and (not res or old or time.time() - res.get("epoch", 0) > TTL):
         start(engine)
     return res
 

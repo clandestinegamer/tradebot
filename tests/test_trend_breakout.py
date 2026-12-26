@@ -27,6 +27,17 @@ def practice(monkeypatch, seen=SHOWING, study=None, **kw):
     return eng, sym, data
 
 
+def test_study_from_before_the_patient_plan_is_redone_at_once(monkeypatch):
+    eng, _, _ = practice(monkeypatch)
+    started = []
+    monkeypatch.setattr(coach, "start", lambda e: started.append(1))
+    eng.store.set(coach.KEY, {"epoch": time.time(), "styles": {"flip": {}, "swing": {}, "runner": {}}})
+    coach.study(eng)
+    eng.store.set(coach.KEY, {"epoch": time.time(), "styles": dict(coach.STYLES)})
+    coach.study(eng)
+    assert started == [1]
+
+
 def test_breakout_tag_is_the_slow_trend_strategys_own_buy_rule():
     rng = np.random.default_rng(3)
     c = 100 * np.exp(np.cumsum(rng.normal(0.0004, 0.008, 2500)))
