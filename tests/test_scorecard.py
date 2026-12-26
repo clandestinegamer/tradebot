@@ -11,8 +11,10 @@ RATE = 1000.0  # ₩1,000 = $1 keeps the arithmetic readable
 
 
 def trade(store, side, pnl=None, fee=10.0, key="coinbase:BTC-USD", qty=1.0):
+    # a ₩10,000 ($10) buy, sold at the price that gives exactly this pnl after both fees
+    value = 10_000.0 + (0 if pnl is None else pnl + 2 * fee)
     store.add_trade(ts="2026-12-08T00:00:00+00:00", key=key, symbol=key.split(":")[-1], market="coinbase", side=side,
-                    qty=qty, price=100.0, value_krw=1000.0, fee_krw=fee, pnl_krw=pnl, reason="t", mode="paper")
+                    qty=qty, price=value / RATE, value_krw=value, fee_krw=fee, pnl_krw=pnl, reason="t", mode="paper")
 
 
 def test_high_win_rate_that_loses_money_is_shown_below_break_even(tmp_path):

@@ -21,6 +21,7 @@ from .config import SymbolCfg, is_crypto
 from .engine import QUICK, _fmt
 from .execution import SLIPPAGE
 from .risk import round_qty
+from .usdpnl import usd_results
 
 LIMIT_HOURS = 24
 DEFAULT_STOP_PCT = 5.0
@@ -172,12 +173,14 @@ def board(engine, key: str | None = None) -> dict:
                           _order_view(engine.pending_sell(s.key), "sell")) if o]
     fills = []
     keys = {c.key for c in cs}
+    results = usd_results(engine.store.all_trades())   # in dollars, without the exchange rate's move
     for t in engine.store.trades(300):
         if t.get("key") in keys or (t.get("reason") or "").startswith(QUICK):
             fx_t = (t["value_krw"] / (t["qty"] * t["price"])) if t["qty"] and t["price"] else fx
             fills.append({"ts": t["ts"], "symbol": t["symbol"], "side": t["side"], "qty": t["qty"],
                           "price": t["price"], "usd": t["qty"] * t["price"], "fee_usd": t["fee_krw"] / fx_t,
-                          "pnl_usd": None if t["pnl_krw"] is None else t["pnl_krw"] / fx_t, "mode": t["mode"],
+                          "pnl_usd": (results[t["id"]]["net"] if t["id"] in results else
+                                      None if t["pnl_krw"] is None else t["pnl_krw"] / fx_t), "mode": t["mode"],
                           "reason": t["reason"], "who": _who(t.get("reason") or "")})
             if len(fills) >= 20:
                 break

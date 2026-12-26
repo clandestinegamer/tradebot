@@ -10,8 +10,8 @@ Three parts:
 2. A study. Your handful of paper trades is far too few to learn from, so the coach also replays about six
    months of hourly candles for your watchlist coins. For each setup it "buys" every time the setup shows up,
    the way the Trade tab would (market order, the real fee on both sides, never two at once), and sells it
-   three different ways (STYLES): a quick flip (+3 % target, 15 % stop: the high-win-rate way), a swing
-   (+10 % / 5 %) and a runner (+25 % / 10 %). It learns on the older two thirds and then checks on the
+   four different ways (STYLES): a quick flip (+3 % target, 15 % stop: the high-win-rate way), a swing
+   (+10 % / 5 %), a runner (+25 % / 10 %) and a patient plan (+20 % / 20 %, up to 30 days). It learns on the older two thirds and then checks on the
    newest third it hasn't seen. A setup only counts as learned when it made money after fees in both halves
    with enough trades in each (MIN_LEARN / MIN_CHECK). Anything else is shown, but the coach won't trade it.
    Your own trades can veto a setup (10+ real trades losing money after fees), never unlock one.
@@ -22,7 +22,7 @@ Three parts:
    Trade tab like one of yours. It sells after the style's time limit if neither level was hit. The strategy leaves it alone.
 
 4. Keeps learning. Every 4 hours (from the engine's own loop) a new round runs on the newest candles: the
-   three styles again, plus a fresh batch of exit plans from a wide grid (targets 1.5-25 %, stops 3-40 %,
+   named styles again, plus a fresh batch of exit plans from a wide grid (targets 1.5-25 %, stops 3-40 %,
    1 to 30 days), plus the best plans so far re-tested. The Trade tab tracks the road to 90 %: the best win
    rate among combinations that pass the after-fee walk-forward test, next to the best win rate of any kind.
    The test is never loosened to get there.
@@ -52,6 +52,8 @@ import pandas as pd
 
 from .config import is_crypto
 from .indicators import rsi, sma
+from .strategies import Confluence
+from .usdpnl import usd_results
 
 STOP_PCT = 5.0          # the Trade tab's default stop-loss (the "swing" style)
 TAKE_PCT = 10.0
@@ -66,6 +68,10 @@ STYLES = {
                "blurb": "+10% target, 5% stop (the Trade tab's default stop)"},
     "runner": {"label": "Runner", "stop_pct": 10.0, "take_pct": 25.0, "max_hold_h": 336,
                "blurb": "+25% target, 10% stop, up to 14 days: few big wins"},
+    # lock_pct: this style's own lock-in level, used instead of risk.lock_profit_pct (3 %). Locking a slow trade at
+    # +3 % turns most winners into break-evens; see docs/trend-breakout.md.
+    "patient": {"label": "Patient", "stop_pct": 20.0, "take_pct": 20.0, "max_hold_h": 720, "lock_pct": 6.0,
+                "blurb": "+20% target, 20% stop, up to 30 days, stop to break-even once up 6%"},
 }
 BARS = 4400             # about 6 months of hourly candles, like the Lab
 MIN_LEARN = 30          # trades a setup needs in the older two thirds…
@@ -91,6 +97,7 @@ TAGS = {
     "dip": "Down 2%+ in 24 h",
     "low": "Near its 7-day low",
     "high": "At its 7-day high (breakout)",
+    "breakout": "New 7-day high with all 5 slow trend signals up",
 }
 # Setups the coach studies: a set of tags that must all be true. "any" is the baseline: buying at a random hour.
 SETUPS = [
@@ -107,7 +114,12 @@ SETUPS = [
     ("up_high", "Breakout in an uptrend", ("up", "high")),
     ("down_oversold", "Oversold in a downtrend", ("down", "oversold")),
     ("down_drop", "Falling knife (drop in a downtrend)", ("down", "drop")),
+    ("breakout", "Slow-trend breakout", ("breakout",)),
 ]
+# What practice mode trades on "Best available": the one setup and sell plan that held up over years of replayed
+# candles (docs/trend-breakout.md), instead of whichever setup did least badly over the last two months.
+BEST_SETUP, BEST_STYLE = "breakout", "patient"
+TREND_BARS = 1500       # closed hourly candles the breakout check loads (30-day momentum, settled 20-day EMA)
 SETUP_LABEL = {sid: label for sid, label, _ in SETUPS}
 
 # Keep learning: besides the three named styles, every study round also tries a fresh batch of exit plans from
@@ -152,11 +164,35 @@ def plan(pid: str | None) -> dict:
         return {**p, "label": p["label"] + " · timed entry", "timed": True, "base": base}
     return {**p, "timed": False, "base": base}
 
+
+def style_lock(sc: dict, default: float) -> float:
+    """The lock-in level for a sell plan: its own if it has one, else the account's. 0 in Settings turns both off."""
+    return sc.get("lock_pct", default) if default > 0 else 0.0
+
+
+def lock_pct(engine, key: str) -> float:
+    """The lock-in level for the position held on key (engine._trail asks on every price)."""
+    default = getattr(engine.cfg.risk, "lock_profit_pct", 0.0)
+    o = _holding_by_coach(engine, key)
+    return style_lock(plan(o["style"]), default) if o and o.get("style") else default
+
+
 _lock = threading.Lock()
 _thread: threading.Thread | None = None
 
 
 # ── features ────────────────────────────────────────────────────────
+def trend_breakout(df: pd.DataFrame) -> pd.Series:
+    """True on candles where the slow-trend strategy (strategies.Confluence, default settings) would buy: a close
+    above the 7-day high with all five trend signals up. False until 30 days of candles are loaded."""
+    st = Confluence()
+    d = pd.DataFrame(st.prepare(df).cols, index=df.index)
+    votes = ((d["mom_s"] > 0).astype(int) + (d["mom_l"] > 0) + (d["close"] > d["ema_slow"])
+             + (d["ema_fast"] > d["ema_slow"]) + (d["flow"] > 0))
+    ready = np.arange(len(d)) + 1 >= st.min_bars
+    return (votes >= st.min_votes) & (d["close"] > d["hh"]) & ready
+
+
 def frame(df: pd.DataFrame) -> pd.DataFrame:
     """Per-bar tag columns for an hourly candle frame (open/high/low/close)."""
     c = df["close"].astype(float)
@@ -175,6 +211,7 @@ def frame(df: pd.DataFrame) -> pd.DataFrame:
     out["dip"] = chg <= -0.02
     out["low"] = pos <= 0.15
     out["high"] = c >= hi.shift(1)
+    out["breakout"] = trend_breakout(df)
     out["ready"] = ma7d.notna() & lo.notna() & r.notna() & chg.notna()
     out["rsi"], out["chg24"], out["range_pos"] = r, chg * 100, pos * 100
     return out
@@ -201,12 +238,26 @@ def _hourly(s):
     return _at(s, "60m")
 
 
+def _breakout_now(engine, s) -> bool:
+    """trend_breakout on the last closed hourly candle. Loaded once per coin and hour."""
+    hour, key = int(time.time() // 3600), f"coach:trend:{s.key}"
+    hit = engine.store.get(key)
+    if not hit or hit["hour"] != hour:
+        hit = {"hour": hour, "on": bool(trend_breakout(engine.history(_hourly(s), TREND_BARS)).iloc[-1])}
+        engine.store.set(key, hit)
+    return hit["on"]
+
+
 def setup_now(engine, s) -> dict:
     """What the coach sees on the coin's hourly chart right now (last closed candle)."""
     try:
         df, forming = engine.data.candles(_hourly(s), 200)
         df = df.iloc[:-1] if forming else df
-        return describe(df)
+        seen = describe(df)
+        if seen["ready"] and "breakout" not in seen["tags"] and "high" in seen["tags"] and _breakout_now(engine, s):
+            seen["tags"].append("breakout")      # needs far more candles than the other tags, so it's looked up
+            seen["setups"].append("breakout")    # separately, and only at a 7-day high (it can't be true elsewhere)
+        return seen
     except Exception as ex:
         return {"tags": [], "setups": [], "ready": False, "error": str(ex)[:120]}
 
@@ -308,7 +359,7 @@ def study_frames(frames: dict[str, pd.DataFrame], fee: float, extra: list[str] |
                 mask &= f[t].to_numpy(bool)
             for st, sc in plans.items():
                 trades = simulate(df, mask, fee, sc["stop_pct"], sc["take_pct"], sc["max_hold_h"],
-                                  timed=st.endswith(TIMED), buy_fee=maker_fee, lock_pct=lock_pct)
+                                  timed=st.endswith(TIMED), buy_fee=maker_fee, lock_pct=style_lock(sc, lock_pct))
                 cell = per[(sid, st)]
                 cell["learn"] += [p for i, p in trades if i < cut]
                 cell["check"] += [p for i, p in trades if i >= cut]
@@ -427,7 +478,7 @@ def compute(engine, bars: int = BARS) -> dict:
         explored = merge_round(explored, res)
         engine.store.set(EXPLORED, explored)
     board = leaderboard(explored, fee, maker)
-    real = [t for t in (engine.store.get(LOG) or [])]
+    real = [t for t in _log(engine)]
     rnd = len(engine.store.get(PROGRESS) or []) + 1
     point = {"ts": time.time(), "round": rnd, "best_paying": (board["best_paying"] or {}).get("win"),
              "best_any": (board["best_any"] or {}).get("win"), "plans": board["plans_tried"],
@@ -469,7 +520,8 @@ def keep_learning(engine) -> None:
 
 def study(engine, refresh: bool = True) -> dict | None:
     res = engine.store.get(KEY)
-    if refresh and (not res or time.time() - res.get("epoch", 0) > TTL):
+    old = bool(res and "styles" in res and set(res["styles"]) != set(STYLES))   # made before a sell plan was added
+    if refresh and (not res or old or time.time() - res.get("epoch", 0) > TTL):
         start(engine)
     return res
 
@@ -505,6 +557,25 @@ def on_entry(engine, s, price: float, reason: str, manual: bool) -> None:
         pass
 
 
+def _log(engine) -> list[dict]:
+    """The notebook. The first read after this version is installed re-works old dollar results that had the
+    exchange rate's move mixed in (see usdpnl)."""
+    log = engine.store.get(LOG) or []
+    if log and not engine.store.get("coach:log_usd"):
+        trades = engine.store.all_trades()
+        res = usd_results(trades)
+        when = {t["id"]: datetime.fromisoformat(t["ts"]).timestamp() for t in trades if t["id"] in res}
+        for rec in log:
+            mine = [res[t["id"]] for t in trades if t["id"] in res and t["key"] == rec.get("key")
+                    and rec["opened"] - 5 <= when[t["id"]] <= rec["closed"] + 5]
+            if mine:
+                net, cost = sum(m["net"] for m in mine), sum(m["cost"] for m in mine)
+                rec["pnl_usd"], rec["pnl_pct"] = round(net, 4), round(net / cost * 100, 2)
+        engine.store.set(LOG, log)
+    engine.store.set("coach:log_usd", True)
+    return log
+
+
 def on_exit(engine, key: str, pnl_krw: float, cost_krw: float, closed: bool, reason: str) -> None:
     try:
         o = engine.store.get(f"coach:open:{key}")
@@ -516,13 +587,20 @@ def on_exit(engine, key: str, pnl_krw: float, cost_krw: float, closed: bool, rea
             engine.store.set(f"coach:open:{key}", o)
             return
         fx = o.get("fx") or 1.0
+        net, cost = o["pnl_krw"] / fx, o["cost_krw"] / fx
+        trades = engine.store.all_trades()
+        res = usd_results(trades)
+        mine = [res[t["id"]] for t in trades if t["id"] in res and t["key"] == key
+                and datetime.fromisoformat(t["ts"]).timestamp() >= o["opened"] - 5]
+        if mine:
+            net, cost = sum(m["net"] for m in mine), sum(m["cost"] for m in mine)
         rec = {k: o.get(k) for k in ("key", "symbol", "who", "price", "reason", "tags", "setups", "rsi", "chg24",
                                      "style", "practice", "chosen")}
         rec.update(opened=o["opened"], closed=time.time(), held_h=round((time.time() - o["opened"]) / 3600, 1),
-                   pnl_usd=round(o["pnl_krw"] / fx, 4),
-                   pnl_pct=round(o["pnl_krw"] / o["cost_krw"] * 100, 2) if o["cost_krw"] else None,
+                   pnl_usd=round(net, 4),
+                   pnl_pct=round(net / cost * 100, 2) if cost else None,
                    exit=(reason or "")[:120])
-        log = (engine.store.get(LOG) or [])[-(LOG_MAX - 1):]
+        log = _log(engine)[-(LOG_MAX - 1):]
         engine.store.set(LOG, log + [rec])
         engine.store.set(f"coach:open:{key}", None)
     except Exception:
@@ -537,7 +615,7 @@ def _record(trades: list[dict]) -> dict:
 
 def records(engine) -> dict:
     """Real (paper) trades, grouped by who placed them and by setup."""
-    log = engine.store.get(LOG) or []
+    log = _log(engine)
     by_who = {w: _record([t for t in log if t["who"] == w]) for w in WHO_LABEL}
     by_setup: dict[str, dict] = {}
     for sid, _, _ in SETUPS[1:]:
@@ -557,7 +635,7 @@ def records(engine) -> dict:
 
 
 def vetoed(engine, sid: str) -> bool:
-    ts = [t for t in (engine.store.get(LOG) or []) if sid in (t.get("setups") or [])]
+    ts = [t for t in _log(engine) if sid in (t.get("setups") or [])]
     return len(ts) >= VETO_N and sum(t.get("pnl_usd") or 0 for t in ts) < 0
 
 
@@ -662,6 +740,9 @@ def _auto_one(engine, s, ac: dict, qt) -> None:
         return note("waiting", "still studying the chart history")
     if not seen.get("ready"):
         return note("waiting", seen.get("error") or "not enough candles yet")
+    blocked = account_block(engine, s)
+    if blocked:
+        return note("waiting", blocked)
     timed = bool(ac.get("timed"))
     rows = {r["id"]: r for r in st["setups"] + st.get("grid_learned", [])}
     ok = sorted((r for r in rows.values() if r["setup"] in seen["setups"] and r["id"] in st.get("learned", [])
@@ -674,7 +755,7 @@ def _auto_one(engine, s, ac: dict, qt) -> None:
     if not ok:
         shown = ", ".join(SETUP_LABEL[x] for x in seen["setups"]) or "no setup"
         if ac.get("practice"):
-            want = "its best setup" if ac.get("p_setup", "best") == "best" else SETUP_LABEL[ac["p_setup"]]
+            want = SETUP_LABEL[BEST_SETUP if ac.get("p_setup", "best") == "best" else ac["p_setup"]]
             return note("waited", f"practice: waiting for {want} (saw {shown})")
         return note("waited", f"saw {shown}; none has paid after fees")
     best = ok[0]
@@ -688,12 +769,35 @@ def _auto_one(engine, s, ac: dict, qt) -> None:
                              "limit order")
     fx = engine.data.fx(s) or 1.0
     cash = engine.ex.cash_krw(s.market) / fx
-    usd = round(cash * ac.get("preset", 25) / 100, 2)
+    usd = buy_usd(engine, s, cash, ac, sc)
     r = qt.buy(engine, key, usd, "market", None, sc["stop_pct"], sc["take_pct"],
                reason=f"{qt.QUICK} {COACH_TAG}: {tag}{SETUP_LABEL[sid]} [{sc['label']}]")
     note("bought", f"{tag}{SETUP_LABEL[sid]}, {sc['label']}: {r['message']}")
     engine.notify(f"🤖 Trade coach bought {s.symbol} (paper{', practice' if practice else ''}): "
                   f"{SETUP_LABEL[sid]}, {sc['label']}. Stop -{sc['stop_pct']:g}%, target +{sc['take_pct']:g}%.")
+
+
+def account_block(engine, s) -> str | None:
+    """The account limits every strategy buy obeys ([risk], [correlation]), applied to the coach's own buys:
+    daily loss, buys per day, open positions, and one position per group of coins that move together."""
+    buys, day_pnl = engine.day_stats(engine.equity_krw())
+    held = {p.key for p in engine.swing_positions()}
+    waiting = {c.key for c in engine.cfg.symbols if engine.pending_order(c.key)}
+    group = set(engine.cfg.group_of(s.key) or []) - {s.key}
+    return engine.risk.check_account(len(held | waiting), buys, day_pnl, len(group & (held | waiting)),
+                                     engine.cfg.correlation.max_per_group if group else 0)
+
+
+def buy_usd(engine, s, cash: float, ac: dict, sc: dict) -> float:
+    """Dollars for a coach buy: the preset share of cash. The patient plan's stop is four times wider, so its size
+    is also cut until a full stop, fees included, costs no more than [risk] risk_per_trade_pct of the account."""
+    usd = cash * ac.get("preset", 25) / 100
+    if sc.get("lock_pct"):
+        r = engine.cfg.risk
+        risk_pct = r.risk_per_trade_pct * float(r.market_risk_mult.get(s.market, 1.0))
+        equity = engine.equity_krw() / (engine.data.fx(s) or 1.0)
+        usd = min(usd, equity * risk_pct / (sc["stop_pct"] + 200 * engine.cfg.fee_rate(s.market)))
+    return round(usd, 2)
 
 
 # ── practice mode: paper only. The coach trades its best setup even though nothing has passed the after-fee
@@ -705,17 +809,24 @@ PRACTICE_MIN_N = 20     # a setup needs at least this many replayed trades to be
 
 
 def practice_pick(st: dict, seen: dict, ac: dict) -> list[dict]:
-    """The setup × style practice mode trades now: the chosen one (or, on "best", the one that did least badly
-    on the unseen newest third), only when that setup is showing on the chart right now."""
+    """The setup × style practice mode trades now, only when that setup is showing on the chart right now. On "best"
+    that is the slow-trend breakout with the patient sell plan. A pinned setup is traded with its pinned style, or
+    with the style that did least badly on the unseen newest third."""
     want, style = ac.get("p_setup", "best"), ac.get("p_style", "best")
     timed = bool(ac.get("timed"))
     showing = set(seen.get("setups", [])) | {"any"}
+    if want == "best":
+        sty = BEST_STYLE if style == "best" else style
+        if BEST_SETUP not in showing:
+            return []
+        rid = f"{BEST_SETUP}:{sty}{TIMED if timed else ''}"
+        none = _stats([])     # breakouts are rare: a six-month study may hold none, and that is no reason to wait
+        return [next((r for r in st.get("setups", []) if r["id"] == rid),
+                     {"id": rid, "setup": BEST_SETUP, "style": rid.split(":")[1], "check": none, "all": none})]
     rows = [r for r in st.get("setups", []) if r["style"].endswith(TIMED) == timed
-            and r["setup"] in showing and (want == "best" or r["setup"] == want)
+            and r["setup"] in showing and r["setup"] == want
             and (style == "best" or r["style"].removesuffix(TIMED) == style)
             and r["all"]["n"] >= PRACTICE_MIN_N and r["check"]["n"]]
-    if want == "best":   # "Any hour" only when you pick it: as "best" it would buy every single hour
-        rows = [r for r in rows if r["setup"] != "any"]
     return sorted(rows, key=lambda r: r["check"]["avg_pct"], reverse=True)[:1]
 
 
@@ -778,6 +889,10 @@ def time_entry(engine, s, qt) -> None:
         return
     df, forming = engine.data.candles(_at(s, "1m"), 60)
     df = df.iloc[:-1] if forming else df
+    blocked = account_block(engine, s)      # e.g. the other coin of the pair was bought while this one waited
+    if blocked:
+        engine.store.set(f"coach:armed:{key}", None)
+        return last("waiting", blocked)
     dip, why = short_dip(df)
     if not dip:
         return last("armed", why)
@@ -785,7 +900,7 @@ def time_entry(engine, s, qt) -> None:
     limit = round(price * (1 - LIMIT_UNDER / 100), 8)
     sc = plan(arm["style"])
     fx = engine.data.fx(s) or 1.0
-    usd = round(engine.ex.cash_krw(s.market) / fx * ac.get("preset", 25) / 100, 2)
+    usd = buy_usd(engine, s, engine.ex.cash_krw(s.market) / fx, ac, sc)
     qt.buy(engine, key, usd, "limit", limit, sc["stop_pct"], sc["take_pct"],
            reason=f"{qt.QUICK} {COACH_TAG}: {PRACTICE_TAG if arm.get('practice') else ''}"
                   f"{SETUP_LABEL[arm['setup']]} [{sc['label']}]",

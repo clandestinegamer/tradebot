@@ -339,7 +339,7 @@ def _bad_study(eng):
         cell("any", "swing", -0.5), cell("high", "runner", -0.2, n=5)]})
 
 
-def test_practice_mode_trades_the_least_bad_showing_setup_and_labels_it(monkeypatch):
+def test_practice_mode_trades_a_pinned_setup_and_labels_it(monkeypatch):
     eng, sym, data = make()
     data.px = 100.0
     monkeypatch.setattr(coach, "start", lambda *a, **k: False)
@@ -349,10 +349,10 @@ def test_practice_mode_trades_the_least_bad_showing_setup_and_labels_it(monkeypa
     coach.set_auto(eng, sym.key, True, 25)
     coach.autopilot(eng)                                     # strict track: nothing passed, no trade
     assert eng.store.position(sym.key) is None
-    coach.set_auto(eng, sym.key, True, 25, practice=True)
+    coach.set_auto(eng, sym.key, True, 25, practice=True, p_setup="up")
     eng.store.set(f"coach:bar:{sym.key}", None)
     coach.autopilot(eng)
-    pos = eng.store.position(sym.key)                        # "up" swing: best showing ("high" has too few, "any" not on best)
+    pos = eng.store.position(sym.key)                        # "up" with the style that did least badly
     assert pos and abs(pos.avg_price - pos.stop - 5.0) < 1e-6
     t = eng.store.trades()[0]
     assert "practice · Uptrend [Swing]" in t["reason"]
@@ -395,7 +395,9 @@ def test_practice_options_and_view(monkeypatch):
     v = coach.view(eng, sym.key)
     opts = {o["id"]: o for o in v["coin"]["practice_options"]}
     assert opts["any"]["avg_pct"] == -0.5 and opts["up"]["style"] == "swing" and opts["high"]["avg_pct"] is None
-    assert v["coin"]["practice_now"][0]["setup"] == "up"
+    assert v["coin"]["practice_now"] == []                  # "best" waits for a slow-trend breakout
+    coach.set_auto(eng, sym.key, False, 25, practice=True, p_setup="up")
+    assert coach.view(eng, sym.key)["coin"]["practice_now"][0]["setup"] == "up"
 
 
 def test_simulate_lock_in_sells_at_break_even_instead_of_the_stop():
